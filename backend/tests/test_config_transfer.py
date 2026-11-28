@@ -3,6 +3,9 @@
 import contextlib
 import io
 import json
+import os
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -41,7 +44,7 @@ class ExportTests(unittest.TestCase):
         store = self.h.app.state.secrets
         with self.h.app.state.db.session() as s:
             kv.put(s, "plex.server", {"machine_id": "m1", "name": "Bragi"})
-            kv.put(s, "discord.guild", {"id": "g1", "name": "Woos"})
+            kv.put(s, "discord.guild", {"id": "709961910967206019", "name": "Woos"})
             kv.put(s, "seerr.config", {"url": "http://seerr:5055", "version": "2.0"})
             s.add_all([PlexUser(plex_user_id="11", username="alice"), DiscordRole(role_id="801", name="Movie Night"),
                        Library(library_id="1", title="Movies", type="movie"),
@@ -79,7 +82,7 @@ class ExportTests(unittest.TestCase):
         doc = r.json()
         self.assertEqual((doc["kind"], doc["format"]), ("woosarr-config", 1))
         self.assertEqual(list(doc["parts"]), list(config_transfer.PARTS))
-        self.assertEqual(doc["source"], {"plex_machine_id": "m1", "plex_server": "Bragi", "discord_guild_id": "g1",
+        self.assertEqual(doc["source"], {"plex_machine_id": "m1", "plex_server": "Bragi", "discord_guild_id": "709961910967206019",
                                          "discord_guild": "Woos", "plex_account": None, "discord_bot": None})
         self.assertIsNone(doc["secrets"])
         for secret in (PLEX_TOKEN, BOT_TOKEN, SEERR_KEY, OIDC_SECRET):
@@ -202,6 +205,19 @@ class ExportTests(unittest.TestCase):
         with mock.patch("getpass.getpass", side_effect=[PASSPHRASE, PASSPHRASE + "x"]):
             self.assertEqual(self.export_cli("--secrets")[0], 1)
         self.assertEqual(self.export_cli("--parts", "nope")[0], 1)
+
+    def test_console_commands_run_as_a_module(self):
+        # `python -m woosarr.admin` is how the container runs them: every helper must be defined
+        # before the __main__ guard calls main() (calling main() directly hides that).
+        env = {**os.environ, "WOOSARR_CONFIG_DIR": str(self.h.settings.config_dir)}
+        run = subprocess.run([sys.executable, "-m", "woosarr.admin", "export", "--parts", "settings"],
+                             capture_output=True, text=True, env=env, timeout=60, check=False)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        doc = json.loads(run.stdout)
+        self.assertEqual(list(doc["parts"]), ["settings"])
+        run = subprocess.run([sys.executable, "-m", "woosarr.admin", "import", "-", "--yes"], input=run.stdout,
+                             capture_output=True, text=True, env=env, timeout=60, check=False)
+        self.assertEqual(run.returncode, 0, run.stderr)
 
 
 if __name__ == "__main__":

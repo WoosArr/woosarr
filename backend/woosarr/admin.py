@@ -108,9 +108,6 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
         return 0
 
 
-if __name__ == "__main__":
-    sys.exit(main())
-
 
 def _export(settings: Settings, args: argparse.Namespace) -> int:
     """Writes the export to stdout, never to a file on the server: run it from the host with
@@ -197,3 +194,7 @@ def _print_result(doc: config_import.ExportFile, result: config_import.Result, v
         print(f"  {part.name}: {part.summary}", file=sys.stderr)
     for warning in result.warnings:
         print(f"  warning: {warning}", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

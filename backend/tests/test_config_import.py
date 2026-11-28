@@ -272,6 +272,17 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(r.status_code, 413)
         self.assertEqual(self.post("", parts=["nope"]).status_code, 422)
 
+    def test_links_made_every_way_come_across(self):
+        # A live export had /invite links, which the importer once refused as a "damaged" file.
+        from woosarr.linking import Method
+        doc = json.loads(json.dumps(self.doc))
+        base = doc["parts"]["links"][0]
+        doc["parts"]["links"] = [base | {"discord_user_id": str(600 + i), "method": m.value} for i, m in enumerate(Method)]
+        r = self.c.post("/api/v1/config/import", json={"file": doc, "parts": ["links"]})
+        self.assertEqual(r.status_code, 200, r.text)
+        with self.db() as s:
+            self.assertEqual(sorted(lk.method for lk in s.query(DiscordLink)), sorted(m.value for m in Method))
+
     def test_seerr_connection_comes_across(self):
         doc = json.loads(json.dumps(self.doc))
         doc["parts"]["settings"]["seerr"] = {"url": "http://seerr:5055", "version": "2.0.0", "admin": "boss"}

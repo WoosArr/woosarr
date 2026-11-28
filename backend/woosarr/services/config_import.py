@@ -45,6 +45,7 @@ from woosarr.db.models import (
     RoleLibrary,
     utcnow,
 )
+from woosarr.linking import Method
 from woosarr.services.config_transfer import (
     FORMAT,
     K_DISCORD_BOT,
@@ -188,7 +189,7 @@ class LinkIn(_M):
     discord_user_id: Snowflake
     plex_user_id: Ident
     plex_username: S(255) | None = None
-    method: Literal["username", "oauth", "admin"]
+    method: Method  # every way the app links (incl. invite), so the two can't drift apart
     verified: bool = False
     linked_at: datetime | None = None
     linked_by: S(100) = "import"
@@ -662,7 +663,7 @@ class _Run:
             if self.apply:
                 self._plex_user(link.plex_user_id, link.plex_username)
                 self.s.add(DiscordLink(plex_user_id=link.plex_user_id, discord_user_id=link.discord_user_id,
-                                       method=link.method, verified=link.verified, linked_at=link.linked_at or utcnow(),
+                                       method=link.method.value, verified=link.verified, linked_at=link.linked_at or utcnow(),
                                        linked_by=link.linked_by))
         current = len(list(self.s.scalars(select(DiscordLink.id)))) if not self.apply else None
         self.r.add("links", f"{_plural(len(seen), 'member link')}" + (f" (replacing {current})" if current else ""),

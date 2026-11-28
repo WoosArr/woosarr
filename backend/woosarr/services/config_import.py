@@ -90,9 +90,17 @@ class Source(_M):
     discord_bot: dict[str, S(255) | None] | None = None
 
 
+class SeerrIn(_M):
+    """The Seerr connection as WooSarr stores it (media_requests.K_SEERR); the key travels in secrets."""
+
+    url: S(500) = Field(pattern=r"^https?://")
+    version: S(50) | None = None
+    admin: S(255) | None = None
+
+
 class SettingsPart(_M):
     app: dict[str, Any] = Field(default_factory=dict, max_length=500)
-    seerr: dict[str, S(500) | bool | int | None] | None = None
+    seerr: SeerrIn | None = None
 
 
 class LibraryIn(_M):
@@ -335,6 +343,9 @@ class _Run:
         self._secrets(passphrase)
         self.lib_map: dict[str, str] = {}
         self.role_map: dict[str, str] = {}
+        # File ids whose name matched more than one library/role here: left out, said so separately.
+        self.ambiguous_libs: set[str] = set()
+        self.ambiguous_roles: set[str] = set()
         self._maps()
 
     def warn(self, text: str) -> None:
@@ -383,6 +394,8 @@ class _Run:
                 match = by_title.get((lib.title.casefold(), lib.type), [])
                 if len(match) == 1:
                     self.lib_map[lib.id] = match[0]
+                elif match:
+                    self.ambiguous_libs.add(lib.id)
         here_roles = {r.role_id: r for r in self.s.scalars(select(DiscordRole).where(DiscordRole.deleted.is_(False)))}
         file_roles: dict[str, str | None] = {}
         if parts.libraries:
@@ -400,6 +413,8 @@ class _Run:
                 match = by_name.get((name or "").casefold(), [])
                 if len(match) == 1:
                     self.role_map[rid] = match[0]
+                elif match:
+                    self.ambiguous_roles.add(rid)
         self.file_roles = file_roles
         self.here_roles = here_roles
 
@@ -438,7 +453,7 @@ class _Run:
         if self.apply:
             app_settings.update(self.s, merged)
             if part.seerr:
-                kv.put(self.s, K_SEERR, part.seerr)
+                kv.put(self.s, K_SEERR, part.seerr.model_dump())
         self.r.add("settings", f"{_plural(changed, 'setting')} would change" if not self.apply
                    else f"{_plural(changed, 'setting')} changed", changed=changed)
 
@@ -447,11 +462,11 @@ class _Run:
         assert part is not None
         here = {lib.library_id: lib for lib in self.s.scalars(select(Library))}
         added = updated = 0
-        missing = []
+        missing, ambiguous = [], []
         for lib in part.libraries:
             target = self.lib_map.get(lib.id)
             if target is None:
-                missing.append(lib.title)
+                (ambiguous if lib.id in self.ambiguous_libs else missing).append(lib.title)
                 continue
             row = here.get(target)
             if row is None:
@@ -466,29 +481,37 @@ class _Run:
         if missing:
             self.warn(f"{_plural(len(missing), 'library')} not found on this Plex server, left out with their role "
                       f"mappings and grants: {', '.join(missing[:8])}{'…' if len(missing) > 8 else ''}.")
+        if ambiguous:
+            self.warn(f"{_plural(len(ambiguous), 'library')} matched more than one library with the same name and type "
+                      f"on this Plex server, left out with their role mappings and grants (rename the duplicates in "
+                      f"Plex and import again): {', '.join(ambiguous[:8])}{'…' if len(ambiguous) > 8 else ''}.")
         if not self.here_machine and part.libraries:
             self.warn("Plex isn't connected here yet: libraries were taken as they were on "
                       f"{self.doc.source.plex_server or 'the other server'}. If this server will use a different Plex "
                       "server, connect Plex first and import again.")
         pairs: set[tuple[str, str]] = set()
-        lost_roles = []
+        lost_roles, twin_roles = [], []
         for m in part.role_mappings:
             role = self.role_map.get(m.role_id)
             if role is None:
-                lost_roles.append(m.role_name or m.role_id)
+                (twin_roles if m.role_id in self.ambiguous_roles else lost_roles).append(m.role_name or m.role_id)
                 continue
             pairs |= {(role, self.lib_map[lid]) for lid in m.library_ids if lid in self.lib_map}
         if lost_roles:
             self.warn(f"{_plural(len(lost_roles), 'role')} not found on this Discord server, their mappings left out: "
                       f"{', '.join(lost_roles[:8])}.")
+        if twin_roles:
+            self.warn(f"{_plural(len(twin_roles), 'role')} matched more than one role with the same name on this "
+                      f"Discord server, their mappings left out (rename the duplicates and import again): "
+                      f"{', '.join(twin_roles[:8])}.")
         if self.apply:
             self.s.flush()
             self.s.execute(delete(RoleLibrary))
             self.s.add_all([RoleLibrary(role_id=r, library_id=lid) for r, lid in sorted(pairs)])
             self._role_cache()
         self.r.add("libraries", f"{_plural(len(pairs), 'role mapping')} (replacing the current ones); "
-                   f"{_plural(added, 'library')} added, {updated} exempt flag(s) changed",
-                   mappings=len(pairs), added=added, changed=updated, skipped=len(missing))
+                   f"{_plural(added, 'library')} added, {_plural(updated, 'exempt flag')} changed",
+                   mappings=len(pairs), added=added, changed=updated, skipped=len(missing) + len(ambiguous))
 
     def _role_cache(self) -> None:
         """Names for roles the Discord cache doesn't have yet (not connected): refreshed on connect."""

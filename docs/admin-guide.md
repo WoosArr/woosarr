@@ -242,6 +242,7 @@ Everything WooSarr needs is in `/config` (`/mnt/user/appdata/woosarr` on Unraid)
 - Stop the container (or use the Unraid *Appdata Backup* plugin, which stops it) so the SQLite files are consistent.
 - **Restore**: put the files back in `/config` and start the container. The schema migrates forward automatically.
 - **Lost `master.key`**: settings, mappings and links are fine, but the stored Plex and Discord tokens can't be decrypted. Delete them by re-running the Plex and Discord setup, which stores new tokens.
+- **Moving to another server** (or keeping a copy of the setup off the host): *Settings → Export / Import* makes a file that any WooSarr server can import, without copying `/config` ([Export and import a configuration](#export-and-import-a-configuration-p15)).
 - **Keep the key elsewhere**: set `WOOSARR_MASTER_KEY_FILE=/run/secrets/woosarr_key` (Docker secret) or `WOOSARR_MASTER_KEY` so a DB backup alone can't reveal tokens.
 
 ## Settings
@@ -280,7 +281,9 @@ Changes take effect when you **Save**; settings that change access show an impac
 
 **Appearance** (per browser): theme (match system, light, dark), colour vision palette (standard, red-green friendly, blue-yellow friendly), extra contrast.
 
-**Account**: change your own password. **Admins**, **Single sign-on** and **API keys**: see [Admin accounts](#admin-accounts) and [Troubleshooting](#troubleshooting).
+**My account**: change your own password. **Admins**, **Single sign-on** and **API keys**: see [Admin accounts](#admin-accounts) and [Troubleshooting](#troubleshooting).
+
+**Export / Import**: download this server's setup as a file (choose the parts; tokens, secrets and admin passwords only on request, encrypted with a passphrase), or check a file from another WooSarr server and import the parts you choose. Nothing is written until you confirm, and dry-run is on afterwards. Details: [Export and import a configuration](#export-and-import-a-configuration-p15).
 
 ## Environment variables
 

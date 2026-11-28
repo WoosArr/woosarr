@@ -32,10 +32,12 @@ export function saveFile(name: string, text: string, type = "application/json") 
 }
 
 export default function ConfigTransfer() {
+  // Bumped after an import so the export card shows the new counts.
+  const [imports, setImports] = useState(0);
   return (
     <div className="stack" style={{ gap: 16 }}>
-      <ExportCard />
-      <ImportCard />
+      <ExportCard key={imports} />
+      <ImportCard onImported={() => setImports((n) => n + 1)} />
     </div>
   );
 }
@@ -90,7 +92,7 @@ function ExportCard() {
         {info.data.parts.map((p) => {
           const [label, hint] = PART_INFO[p.name] ?? [p.name, ""];
           return (
-            <label key={p.name} className="row" style={{ alignItems: "flex-start", gap: 8 }}>
+            <label key={p.name} className="row" style={{ alignItems: "flex-start", gap: 8, flexWrap: "nowrap" }}>
               <input type="checkbox" checked={!off.has(p.name)} onChange={() => toggle(p.name)} style={{ marginTop: 3 }} />
               <span>
                 <strong>{label}</strong>{p.name !== "settings" ? <span className="muted small"> ({p.count})</span> : null}
@@ -142,7 +144,7 @@ export async function readExportFile(file: File): Promise<{ doc: unknown } | { e
 }
 
 const SECRETS_INFO: [string, string] = ["Tokens and secrets", "Plex and Discord tokens, Seerr key, single sign-on client secrets and admin passwords from the file."];
-function ImportCard() {
+function ImportCard({ onImported }: { onImported: () => void }) {
   const [restored] = useState(() => { const p = pendingImport; pendingImport = null; return p; });
   const [doc, setDoc] = useState<unknown>(restored?.doc ?? null);
   const [fileName, setFileName] = useState(restored?.name ?? "");
@@ -203,6 +205,7 @@ function ImportCard() {
     try {
       const r = await api.post<ImportResult>("/api/v1/config/import", { file: doc, passphrase: pass || null, parts: chosen });
       setDone(r);
+      onImported();
       setPass("");
       toast.ok("Configuration imported. Dry-run is on.");
     } catch (err) {
@@ -257,7 +260,7 @@ function ImportCard() {
               const [label, hint] = name === "secrets" ? SECRETS_INFO : PART_INFO[name] ?? [name, ""];
               const locked = name === "secrets" && !preview.secrets_readable;
               return (
-                <label key={name} className="row" style={{ alignItems: "flex-start", gap: 8 }}>
+                <label key={name} className="row" style={{ alignItems: "flex-start", gap: 8, flexWrap: "nowrap" }}>
                   <input type="checkbox" checked={!off.has(name)} disabled={locked || Boolean(done)} style={{ marginTop: 3 }}
                     onChange={() => setOff((s) => { const next = new Set(s); if (next.has(name)) next.delete(name); else next.add(name); return next; })} />
                   <span>

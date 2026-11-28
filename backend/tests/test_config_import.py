@@ -185,6 +185,22 @@ class ImportTests(unittest.TestCase):
             self.assertEqual(s.query(ManualGrant).count(), 0)  # Anime isn't on Odin
         self.assertTrue(any("not found on this Plex server" in w and "Anime" in w for w in result["warnings"]))
 
+    def test_duplicate_names_here_are_reported_as_ambiguous_not_missing(self):
+        with self.db() as s:
+            kv.put(s, "plex.server", {"machine_id": "m2", "name": "Odin"})
+            kv.put(s, "discord.guild", {"id": "999", "name": "Other"})
+            s.add_all([Library(library_id="9", title="Movies", type="movie"), Library(library_id="7", title="movies", type="movie"),
+                       Library(library_id="8", title="Kids", type="movie"),
+                       DiscordRole(role_id="901", name="Kids Club"), DiscordRole(role_id="902", name="kids club")])
+        result = self.apply(parts=["libraries"])
+        warnings = result["warnings"]
+        self.assertTrue(any("more than one library" in w and "Movies" in w for w in warnings), warnings)
+        self.assertFalse(any("not found on this Plex server" in w and "Movies" in w for w in warnings), warnings)
+        self.assertTrue(any("more than one role" in w and "Kids Club" in w for w in warnings), warnings)
+        self.assertTrue(any("not found on this Discord server" in w and "Movie Night" in w for w in warnings), warnings)
+        with self.db() as s:
+            self.assertEqual(s.query(RoleLibrary).count(), 0)
+
     def test_another_discord_server_matches_roles_by_name_and_unpublishes_posts(self):
         with self.db() as s:
             kv.put(s, "discord.guild", {"id": "999", "name": "Other"})
@@ -244,12 +260,26 @@ class ImportTests(unittest.TestCase):
         broken = json.loads(json.dumps(self.doc))
         broken["parts"]["sso"]["providers"][0]["issuer"] = "javascript:alert(1)"
         bad(broken)
+        broken = json.loads(json.dumps(self.doc))
+        broken["parts"]["settings"]["seerr"] = {"url": "http://seerr:5055", "admin": 1}  # breaks the Requests page
+        bad(broken, "seerr")
+        broken["parts"]["settings"]["seerr"] = {"url": "file:///etc/passwd"}
+        bad(broken, "seerr")
         r = self.c.post("/api/v1/config/import/preview", content=b"{not json", headers={"Content-Type": "application/json"})
         self.assertEqual(r.status_code, 422)
         r = self.c.post("/api/v1/config/import/preview", content=b"{}",
                         headers={"Content-Type": "application/json", "Content-Length": str(config_import.MAX_BYTES + 1)})
         self.assertEqual(r.status_code, 413)
         self.assertEqual(self.post("", parts=["nope"]).status_code, 422)
+
+    def test_seerr_connection_comes_across(self):
+        doc = json.loads(json.dumps(self.doc))
+        doc["parts"]["settings"]["seerr"] = {"url": "http://seerr:5055", "version": "2.0.0", "admin": "boss"}
+        r = self.c.post("/api/v1/config/import", json={"file": doc, "parts": ["settings"]})
+        self.assertEqual(r.status_code, 200, r.text)
+        with self.db() as s:
+            self.assertEqual(kv.get(s, "seerr.config"), {"url": "http://seerr:5055", "version": "2.0.0", "admin": "boss"})
+        self.assertEqual(self.c.get("/api/v1/requests/seerr").status_code, 200)
 
     def test_read_only_keys_and_anonymous_callers_cannot_import(self):
         key = self.c.post("/api/v1/api-keys", json={"name": "diag", "scope": "read"}).json()["key"]

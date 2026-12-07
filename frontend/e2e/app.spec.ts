@@ -157,7 +157,7 @@ test("reaction post draft with emoji and roles", async ({ page }) => {
   await expect(page.getByText(/Series Fans · 0/)).toBeVisible();
 });
 
-test("remove libraries: tri-state boxes, impact preview, undo", async ({ page }) => {
+test("remove libraries: tri-state boxes, impact preview, pending removal, cancel", async ({ page }) => {
   await login(page);
   await page.goto("/users");
   await page.getByLabel("Select alice").check();
@@ -176,11 +176,14 @@ test("remove libraries: tri-state boxes, impact preview, undo", async ({ page })
   await expect(dialog.getByText("— will be removed")).toHaveCount(0);
   await box("Family Videos").click();
   await dialog.getByRole("button", { name: "Remove 1 library" }).click();
-  await expect(dialog.getByText(/Dry-run is on/)).toBeVisible();
-  await expect(dialog.getByText(/removed Family Videos/)).toBeVisible();
-  await dialog.getByRole("button", { name: "Undo" }).click();
-  await expect(dialog.getByText(/Reverted/)).toBeVisible();
-  await dialog.getByRole("button", { name: "Done" }).click();
+  // Handed to the sync like adding (P14-17): the window closes at once.
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByText(/Removing from 1 user in the background \(dry-run/)).toBeVisible();
+  const bob = page.getByRole("row", { name: /bob/ });
+  await expect(bob.getByText("pending removal")).toBeVisible();  // dry-run: stays pending
+  await bob.getByRole("button", { name: "Cancel removing Family Videos from bob" }).click();
+  await expect(page.getByText("bob keeps Family Videos.")).toBeVisible();
+  await expect(bob.getByText("pending removal")).toHaveCount(0);
 });
 
 test("settings show the impact of going live", async ({ page }) => {

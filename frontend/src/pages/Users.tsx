@@ -105,6 +105,16 @@ function PlexUsers() {
     }
   };
 
+  const cancelRemoval = async (u: UserOut, library: string, title: string) => {
+    try {
+      await api.post("/api/v1/users/pending-removals/cancel", { plex_user_ids: [u.plex_user_id], library_ids: [library] });
+      toast.ok(`${u.username} keeps ${title}.`);
+      void users.reload();
+    } catch (e) {
+      toast.error(e);
+    }
+  };
+
   return (
     <>
       <div className="row spread" style={{ marginBottom: 12 }}>
@@ -205,6 +215,17 @@ function PlexUsers() {
                           <span style={{ minWidth: 90 }}>{l.title}</span>
                           {l.sources.map((s) => <SourceBadge key={s} source={s} />)}
                           {!l.shared ? <Badge tone="info" icon="clock" title="Will be shared on the next sync (or would be, in dry-run)">pending</Badge> : null}
+                          {l.pending_removal && l.removal_error ? (
+                            <Badge tone="danger" icon="alert" title={`The last try failed: ${l.removal_error}. The next sync tries again.`}>removal failed</Badge>
+                          ) : l.pending_removal ? (
+                            <Badge tone="warn" icon="clock" title="Will be removed on the next sync (or would be, in dry-run)">pending removal</Badge>
+                          ) : null}
+                          {l.pending_removal ? (
+                            <button className="btn sm" onClick={() => void cancelRemoval(u, l.library_id, l.title)}
+                              aria-label={`Cancel removing ${l.title} from ${u.username}`}>
+                              <Icon name="x" size={13} /> Cancel removal
+                            </button>
+                          ) : null}
                         </div>
                       ))}
                     </div>
@@ -307,11 +328,8 @@ function RemoveModal({ users, libraries, onClose, onDone }: { users: UserOut[]; 
   const [marked, setMarked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<PreviewRow[] | null>(null);
-  const [results, setResults] = useState<RemoveResult[] | null>(null);
-  const [undone, setUndone] = useState(false);
   const toast = useToast();
   const titles = new Map(libraries.map((l) => [l.library_id, l.title]));
-  const names = (ids: string[]) => ids.map((id) => titles.get(id) ?? id).join(", ");
   const ids = users.map((u) => u.plex_user_id);
 
   // How many selected users currently have each library (last sync).
@@ -340,60 +358,28 @@ function RemoveModal({ users, libraries, onClose, onDone }: { users: UserOut[]; 
     setMarked(next);
   };
 
+  // Recorded and handed to the sync, like adding (P14-17): the window closes at once and the
+  // Users page shows "pending removal" until the sync has taken the libraries away in Plex.
   const submit = async () => {
     setBusy(true);
     try {
-      setResults(await api.post<RemoveResult[]>("/api/v1/users/remove-access", { plex_user_ids: ids, library_ids: [...marked] }));
+      const results = await api.post<RemoveResult[]>("/api/v1/users/remove-access", { plex_user_ids: ids, library_ids: [...marked] });
+      const removing = results.filter((r) => r.removed.length).length;
+      const kept = results.filter((r) => r.kept_by_roles.length).length;
+      const refused = results.filter((r) => r.error);
+      const parts = [
+        removing ? `Removing from ${removing} user${removing === 1 ? "" : "s"} in the background${results[0]?.dry_run ? " (dry-run: nothing changes in Plex)" : ""}.` : "Nothing to remove.",
+        kept ? `${kept} user${kept === 1 ? " keeps" : "s keep"} some because their Discord roles grant them.` : "",
+      ];
+      toast.ok(parts.filter(Boolean).join(" "));
+      if (refused.length) toast.error(new Error(`${refused.map((r) => r.username).join(", ")}: ${refused[0].error}`));
+      onDone();
     } catch (e) {
       toast.error(e);
     } finally {
       setBusy(false);
     }
   };
-
-  const undo = async () => {
-    if (!results) return;
-    setBusy(true);
-    try {
-      const items = results.filter((r) => r.removed.length || r.manual_removed.length)
-        .map((r) => ({ plex_user_id: r.plex_user_id, library_ids: r.removed, manual_library_ids: r.manual_removed }));
-      const out = await api.post<{ plex_user_id: string; restored: string[]; error: string | null }[]>("/api/v1/users/restore-access", { items });
-      const failed = out.filter((o) => o.error);
-      if (failed.length) toast.error(new Error(`Undo failed for ${failed.length} user(s); see the logs.`));
-      else toast.ok("Undone: the removed libraries were given back.");
-      setUndone(true);
-    } catch (e) {
-      toast.error(e);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  if (results) {
-    const anything = results.some((r) => r.removed.length || r.manual_removed.length);
-    return (
-      <Modal title={undone ? "Remove libraries: undone" : "Remove libraries: results"} onClose={onDone} actions={
-        <>
-          {anything && !undone ? <button className="btn" disabled={busy} onClick={() => void undo()}><Icon name="refresh" /> Undo</button> : null}
-          <button className="btn primary" onClick={onDone}>Done</button>
-        </>
-      }>
-        {results[0]?.dry_run ? <div className="banner warn small"><Icon name="eye" /><div>Dry-run is on: nothing was changed in Plex; the audit trail shows what would have been removed.</div></div> : null}
-        {undone ? <div className="banner info small"><Icon name="check" /><div>Reverted: the libraries listed below were given back.</div></div> : null}
-        <ul className="small" style={{ paddingLeft: 18 }}>
-          {results.map((r) => (
-            <li key={r.plex_user_id} style={{ marginBottom: 6 }}>
-              <strong>{r.username}</strong>
-              {r.error ? <> — <span style={{ color: "var(--danger)" }}>{r.error}</span></> : null}
-              {r.removed.length ? <> — {undone ? "restored" : "removed"} {names(r.removed)}</> : null}
-              {r.kept_by_roles.length ? <> — kept {names(r.kept_by_roles)} (their Discord roles grant it; change roles or the role mapping)</> : null}
-              {!r.error && !r.removed.length && !r.kept_by_roles.length ? <> — nothing to remove</> : null}
-            </li>
-          ))}
-        </ul>
-      </Modal>
-    );
-  }
 
   const visible = libraries.filter((l) => !l.removed);
   return (
@@ -411,6 +397,7 @@ function RemoveModal({ users, libraries, onClose, onDone }: { users: UserOut[]; 
       <p className="small muted">
         ✓ all selected users have it · – some do · empty: none do. Untick a library to remove it from everyone who has it.
         Libraries a linked user's Discord roles grant are kept (the next sync would add them back).
+        The sync removes the rest in the background; until then they show as “pending removal”.
       </p>
       <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
         <legend className="small muted" style={{ marginBottom: 6 }}>Libraries</legend>

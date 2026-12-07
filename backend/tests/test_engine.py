@@ -10,13 +10,14 @@ ROLE_MAP = {
 }
 
 
-def user(roles=(), manual=(), current=(), linked=True):
+def user(roles=(), manual=(), current=(), linked=True, removals=()):
     return UserState(
         plex_user_id="u1",
         linked=linked,
         role_ids=frozenset(roles),
         manual=frozenset(manual),
         current=frozenset(current),
+        removals=frozenset(removals),
     )
 
 
@@ -122,6 +123,32 @@ class EngineTests(unittest.TestCase):
         new_map = {**ROLE_MAP, "tv-role": {"tv", "anime"}}
         plan = plan_for_user(user(["tv-role"], current=["tv"]), new_map, [])
         self.assertEqual(plan.add, {"anime"})
+
+
+
+class AdminRemovalTests(unittest.TestCase):
+    """Pending "Remove libraries" (P14-17)."""
+
+    def test_unlinked_user_loses_external_shares(self):
+        plan = plan_for_user(user(current=["movies", "other"], linked=False, removals=["other"]), ROLE_MAP, [])
+        self.assertEqual((plan.target, plan.remove), ({"movies"}, {"other"}))
+        self.assertEqual(plan.reasons["other"], "removed by an admin")
+
+    def test_unmanaged_exempt_and_manual_libraries_come_out(self):
+        plan = plan_for_user(user(["tv-role"], manual=["anime"], current=["tv", "anime", "other", "kids"],
+                                  removals=["anime", "other", "kids"]), ROLE_MAP, exempt=["kids"])
+        self.assertEqual(plan.target, {"tv"})
+
+    def test_roles_win_over_a_removal(self):
+        plan = plan_for_user(user(["tv-role"], current=["tv"], removals=["tv"]), ROLE_MAP, [])
+        self.assertFalse(plan.changed)
+
+    def test_a_removed_manual_grant_is_not_added(self):
+        plan = plan_for_user(user([], manual=["anime"], current=[], removals=["anime"]), ROLE_MAP, [])
+        self.assertFalse(plan.changed)
+
+    def test_unlinked_with_nothing_pending_is_still_skipped(self):
+        self.assertIsNone(plan_for_user(user(current=["movies"], linked=False), ROLE_MAP, []))
 
 
 if __name__ == "__main__":

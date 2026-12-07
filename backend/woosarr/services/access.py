@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -21,6 +21,7 @@ from woosarr.db.models import (
     Library,
     LibraryState,
     ManualGrant,
+    PendingRemoval,
     PlexUser,
     RoleLibrary,
 )
@@ -39,6 +40,7 @@ class Snapshot:
     cached_shares: dict[str, frozenset[str]]  # plex_user_id -> last observed
     plex_user_ids: list[str]
     owner_ids: frozenset[str] = frozenset()
+    removals: dict[str, frozenset[str]] = field(default_factory=dict)  # plex_user_id -> pending admin removals
 
     @property
     def universe(self) -> frozenset[str]:
@@ -57,6 +59,10 @@ def load_snapshot(session: Session) -> Snapshot:
     for row in session.scalars(select(ManualGrant)):
         if row.library_id not in missing:
             manual[row.plex_user_id].add(row.library_id)
+    removals: dict[str, set[str]] = defaultdict(set)
+    for row in session.scalars(select(PendingRemoval)):
+        if row.library_id not in missing:
+            removals[row.plex_user_id].add(row.library_id)
     shares: dict[str, set[str]] = defaultdict(set)
     for row in session.scalars(select(LibraryState)):
         shares[row.plex_user_id].add(row.library_id)
@@ -71,6 +77,7 @@ def load_snapshot(session: Session) -> Snapshot:
             session.scalars(select(PlexUser.plex_user_id).where(PlexUser.removed.is_(False)))
         ),
         owner_ids=frozenset(session.scalars(select(PlexUser.plex_user_id).where(PlexUser.is_owner.is_(True)))),
+        removals={k: frozenset(v) for k, v in removals.items()},
     )
 
 
@@ -117,12 +124,16 @@ def account_roles(snap: Snapshot, plex_user_id: str, settings: AppSettings,
 def user_state(
     snap: Snapshot, plex_user_id: str, settings: AppSettings, current: frozenset[str]
 ) -> UserState | None:
-    """UserState for one Plex user, or None if policy says leave them alone."""
+    """UserState for one Plex user, or None if policy says leave them alone (an admin's pending
+    removal is still carried out then: the account is treated as unlinked for it)."""
     if plex_user_id in snap.owner_ids:
         return None  # the owner has every library; never planned or written
+    removals = snap.removals.get(plex_user_id, frozenset())
     found = account_roles(snap, plex_user_id, settings)
     if found is None:
-        return None
+        if not removals:
+            return None
+        found = (False, frozenset())
     linked, roles = found
     return UserState(
         plex_user_id=plex_user_id,
@@ -130,6 +141,7 @@ def user_state(
         role_ids=roles,
         manual=snap.manual.get(plex_user_id, frozenset()),
         current=current,
+        removals=removals,
     )
 
 

@@ -24,6 +24,7 @@ from plexapi.myplex import MyPlexAccount, MyPlexPinLogin
 
 from woosarr import __version__
 from woosarr.core import kv
+from woosarr.core import names as log_names
 from woosarr.core import secret_store as names
 from woosarr.db.session import Database
 from woosarr.linking import PlexIdentity, capture_identity_once
@@ -258,7 +259,7 @@ class PlexService:
                 shared = sorted(gw.get_user_library_ids(u.plex_user_id))
                 per_user.append({"plex_user_id": u.plex_user_id, "username": u.username, "libraries": shared})
             except Exception as exc:  # report every failure, keep going
-                log.exception("read check failed for user %s", u.plex_user_id)
+                log.exception("read check failed for Plex user %s", log_names.plex_user(u.plex_user_id, u.username))
                 errors.append(f"{u.username}: {type(exc).__name__}: {exc}")
         known = {lib.library_id for lib in libs}
         unknown = sorted({k for p in per_user for k in p["libraries"]} - known)
@@ -298,7 +299,10 @@ class PlexService:
             if not unchanged:
                 entry["settings_after"] = settings_now
             steps.append(entry)
-            log.info("plex write check user=%s %s", plex_user_id, entry)
+            log.info("plex write check user=%s step %s: wrote %s, expected %s, got %s (%s)%s", plex_user_id, name,
+                     log_names.libraries(wrote) if wrote is not None else "nothing", log_names.libraries(expect),
+                     log_names.libraries(got), "ok" if entry["ok"] else "MISMATCH",
+                     "" if unchanged else "; the user's Plex settings changed")
 
         try:
             if original:

@@ -18,6 +18,7 @@ import discord
 from discord import app_commands
 
 from woosarr.core import app_settings
+from woosarr.core import names as log_names
 from woosarr.services import audit, media_links
 from woosarr.services.discord_text import link_text, safe
 from woosarr.services.discord_timing import acknowledge
@@ -429,7 +430,7 @@ class RequestCommands:
             log.warning("public request post in #%s failed: %s", channel.name, exc)
             return None
         await asyncio.to_thread(self.requests.set_post, row_id, str(channel.id), str(msg.id))
-        log.info("request %s posted in #%s (message %s)", row_id, channel.name, msg.id)
+        log.info("request %s (%s) posted in #%s (message %s)", row_id, log_names.plain(item.title), channel.name, msg.id)
         return str(channel.id)
 
     async def send_notice(self, notice: Notice) -> bool:

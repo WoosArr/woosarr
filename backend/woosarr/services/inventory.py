@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
+from woosarr.core import names as log_names
 from woosarr.db.models import (
     AuditLog,
     DiscordLink,
@@ -88,8 +89,9 @@ def rekey_user(session: Session, old_id: str, new_id: str) -> None:
     target_has_members = session.scalar(select(DiscordLink).where(DiscordLink.plex_user_id == new_id)) is not None
     for old_link in list(session.scalars(select(DiscordLink).where(DiscordLink.plex_user_id == old_id))):
         if target_has_members and not old_link.verified:
-            log.warning("plex user %s and %s both linked; dropping the unverified link of discord %s on %s",
-                        old_id, new_id, old_link.discord_user_id, old_id)
+            log.warning("Plex user %s and %s both linked; dropping the unverified link of discord %s on %s",
+                        log_names.plex_user(old_id, old.username), log_names.plex_user(new_id), old_link.discord_user_id,
+                        log_names.plex_user(old_id, old.username))
             session.delete(old_link)
         else:
             old_link.plex_user_id = new_id

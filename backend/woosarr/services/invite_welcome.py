@@ -123,7 +123,8 @@ def due(session: Session, server_name: str | None) -> list[Welcome]:
         plex = session.get(PlexUser, inv.plex_user_id) if inv.plex_user_id else None
         if link is None or plex is None:  # linked to someone else, or unlinked since: nothing to say
             inv.welcomed_at = utcnow()
-            log.info("invite %s: no welcome message (the invite didn't end in a link)", inv.id)
+            log.info("invite %s for discord %s: no welcome message (the invite didn't end in a link)", inv.id,
+                     inv.discord_user_id)
             continue
         titles = sorted(session.scalars(
             select(Library.title).join(LibraryState, LibraryState.library_id == Library.library_id)

@@ -19,6 +19,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from woosarr.core import app_settings
+from woosarr.core import names as log_names
 from woosarr.db.models import DiscordLink, DiscordMember, PlexInvite, PlexUser, utcnow
 from woosarr.services import audit, link_service
 from woosarr.services.access import load_snapshot
@@ -135,7 +136,8 @@ def match_pending(session: Session) -> list[str]:
         taken = session.scalar(select(DiscordLink).where(or_(DiscordLink.plex_user_id == plex.plex_user_id,
                                                              DiscordLink.discord_user_id == inv.discord_user_id)))
         if taken is not None:
-            log.warning("invite %s accepted by %s but a link already exists; not linking", inv.id, plex.username)
+            log.warning("invite %s for discord %s accepted by Plex user %s but one of them is already linked; "
+                        "not linking", inv.id, inv.discord_user_id, log_names.plex_user(plex.plex_user_id, plex.username))
             audit.record(session, "system", "invite_accepted", "plex_user", plex.plex_user_id, invite_id=inv.id,
                          linked=False, reason="already linked")
             continue
@@ -143,7 +145,8 @@ def match_pending(session: Session) -> list[str]:
                                 method="invite", verified=inv.verified, linked_by=inv.invited_by))
         audit.record(session, "system", "invite_accepted", "plex_user", plex.plex_user_id, invite_id=inv.id,
                      discord_user_id=inv.discord_user_id, linked=True, verified=inv.verified)
-        log.info("invite %s accepted by %s; linked to discord %s", inv.id, plex.username, inv.discord_user_id)
+        log.info("invite %s accepted by Plex user %s; linked to discord %s", inv.id,
+                 log_names.plex_user(plex.plex_user_id, plex.username), inv.discord_user_id)
         linked.append(plex.plex_user_id)
     session.flush()
     return linked

@@ -17,6 +17,7 @@ All notable changes. Versions follow [semver](https://semver.org); images are pu
   - The DM's text (four parts, with placeholders and a preview) and both buttons' labels, colours (Blurple, Grey, Green or Red) and order are editable in the same place. Posted buttons follow a change by themselves.
 
 ### Changed
+- **Log lines name things, not just numbers**: Plex users, libraries, Discord roles, reaction posts, invites, requests and emoji appear by name next to their id ("Anime Movies (4)", "3 (Movie Night)"), including in technical errors and audit lines. Things without a name keep their id.
 - **Releases are also on Docker Hub** as `woosarr/woosarr` (the same image as `ghcr.io/woosarr/woosarr`, release tags only), so Unraid's Community Apps can show the date of the last update: it reads that date only from Docker Hub. The 1.2.1 notes said the listing shows releases as updates; that was true for its changelog, not for *Last Update*.
 - **Remove libraries works in the background, like Add libraries.** The window closes at once instead of waiting until Plex was changed for every user (and behind a running sync). The sync then takes the libraries away; until it has, the user's row shows **pending removal** (or **removal failed** with the reason, retried on the next sync), with a **Cancel removal** button. The results screen and its *Undo* are gone: add a library back with *Add libraries*. `POST /api/v1/users/remove-access` answers with what will happen; new `POST /api/v1/users/pending-removals/cancel`.
 

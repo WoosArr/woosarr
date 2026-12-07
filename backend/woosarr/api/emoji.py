@@ -129,7 +129,7 @@ async def add(request: Request, body: EmojiAddIn, principal: AdminDep) -> EmojiO
         item = lib.item(body.source, body.id)
         image, animated = await asyncio.to_thread(lambda: prepare_image(lib.image_bytes(item)))
     except EmojiLibraryError as exc:
-        log.warning("emoji add failed source=%s id=%s: %s", body.source, body.id, exc)
+        log.warning("emoji add failed name=%s source=%s id=%s: %s", body.name, body.source, body.id, exc)
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
     try:
         emoji = await _guild(request).add_emoji(body.name, image, animated,

@@ -101,7 +101,8 @@ def forget_removed_libraries(session: Session, only: set[str] | None = None) -> 
                  lib_id, lib.title, len(entry["role_ids"]), len(entry["manual_grants"]))
         out.append(entry)
     if widgets:
-        log.info("removed libraries %s from %d dashboard widget filter(s)", sorted(ids), widgets)
+        log.info("removed libraries %s from %d dashboard widget filter(s)",
+                 ", ".join(f"{gone[i].title} ({i})" for i in sorted(ids)), widgets)
     return out
 
 

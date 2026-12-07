@@ -16,6 +16,7 @@ from sqlalchemy import func, select
 from woosarr.api.deps import AdminDep, DbDep, require_admin
 from woosarr.api.users import RoleImpactOut
 from woosarr.core import app_settings
+from woosarr.core import names as log_names
 from woosarr.db.models import DiscordMember, DiscordRole, Reaction, ReactionPost
 from woosarr.services import audit, impact, reaction_text
 from woosarr.services.discord_bot import (
@@ -229,6 +230,7 @@ def create_post(body: ReactionPostIn, request: Request, db: DbDep, principal: Ad
                         link_button=body.link_button, invite_button=body.invite_button)
     db.add(post)
     db.flush()
+    log_names.remember_post(post.id, post.title)
     audit.record(db, principal.actor, "reaction_post_created", "reaction_post", str(post.id), title=body.title)
     return _out(db, post)
 
@@ -258,6 +260,7 @@ def update_post(post_id: int, body: ReactionPostUpdate, request: Request, db: Db
     post.retired_options = [r for e, r in retired.items() if e not in counted] if had_message else []
     post.clear_old_reactions = same_message and not body.keep_old_reactions
     db.flush()
+    log_names.remember_post(post.id, post.title)
     audit.record(db, principal.actor, "reaction_post_updated", "reaction_post", str(post_id),
                  options=post.options, enabled=post.enabled, buttons=buttons_key(post, app_settings.load(db)) or "none",
                  **({"retired_emoji": [r["emoji"] for r in post.retired_options],

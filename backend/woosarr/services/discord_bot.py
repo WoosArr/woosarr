@@ -257,7 +257,13 @@ class WooSarrBot(discord.Client):
             before, self.request_name = self.request_name, want
             await self.tree.sync(guild=guild)
             names = ["link", "unlink", "invite", "help"] + ([want] if want else [])
-            log.info("discord commands registered in guild %s: %s%s", self.guild_id,
+            # At startup this runs before the server is cached (and before the log's name map has
+            # it), so the name comes from the stored setup when Discord hasn't sent it yet.
+            cached = self.get_guild(self.guild_id)
+            guild_name = cached.name if cached else await self.service.run_db(
+                lambda s: (kv.get(s, K_GUILD) or {}).get("name"))
+            log.info("discord commands registered in guild %s%s: %s%s", self.guild_id,
+                     f" ({log_names.plain(guild_name)})" if guild_name else "",
                      ", ".join(f"/{n}" for n in names),
                      f" (request command was /{before})" if before and before != want else "")
 

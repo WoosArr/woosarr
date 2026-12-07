@@ -905,6 +905,47 @@
         "title": "BuildOut",
         "type": "object"
       },
+      "CancelRemovalIn": {
+        "properties": {
+          "library_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Library Ids",
+            "type": "array"
+          },
+          "plex_user_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Plex User Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "plex_user_ids",
+          "library_ids"
+        ],
+        "title": "CancelRemovalIn",
+        "type": "object"
+      },
+      "CancelRemovalOut": {
+        "properties": {
+          "cancelled": {
+            "title": "Cancelled",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cancelled"
+        ],
+        "title": "CancelRemovalOut",
+        "type": "object"
+      },
       "ChannelOut": {
         "properties": {
           "can_post": {
@@ -2205,6 +2246,22 @@
           "library_id": {
             "title": "Library Id",
             "type": "string"
+          },
+          "pending_removal": {
+            "default": false,
+            "title": "Pending Removal",
+            "type": "boolean"
+          },
+          "removal_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Removal Error"
           },
           "shared": {
             "title": "Shared",
@@ -9592,9 +9649,51 @@
         ]
       }
     },
+    "/api/v1/users/pending-removals/cancel": {
+      "post": {
+        "description": "Cancel pending removals the sync hasn't carried out yet (the library stays).",
+        "operationId": "cancel_removal_api_v1_users_pending_removals_cancel_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CancelRemovalIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CancelRemovalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Removal",
+        "tags": [
+          "users"
+        ]
+      }
+    },
     "/api/v1/users/remove-access": {
       "post": {
-        "description": "Remove libraries from users in Plex now (and their manual grants for them).\n\nLibraries a linked user's Discord roles grant are kept and reported, since the\nnext sync would add them back; change their roles (or the role mapping) instead.",
+        "description": "Remove libraries from users (and their manual grants for them), in the background (P14-17).\n\nRecorded as pending removals; the sync queued for these users takes them away in Plex, even\nlibraries shared directly in Plex. Answers at once with what will happen, from the last\nobserved shares: libraries a linked user's Discord roles grant are kept (`kept_by_roles`),\nsince the next sync would add them back; change their roles (or the role mapping) instead.\nThe Users page shows each as \"pending removal\" until it's done.",
         "operationId": "remove_access_api_v1_users_remove_access_post",
         "requestBody": {
           "content": {

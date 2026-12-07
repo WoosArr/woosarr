@@ -16,12 +16,16 @@ All notable changes. Versions follow [semver](https://semver.org); images are pu
   - Pressing **Get a Plex invite** before reacting for any role says to react first, instead of opening the form and then refusing the invite.
   - The DM's text (four parts, with placeholders and a preview) and both buttons' labels, colours (Blurple, Grey, Green or Red) and order are editable in the same place. Posted buttons follow a change by themselves.
 
+### Changed
+- **Remove libraries works in the background, like Add libraries.** The window closes at once instead of waiting until Plex was changed for every user (and behind a running sync). The sync then takes the libraries away; until it has, the user's row shows **pending removal** (or **removal failed** with the reason, retried on the next sync), with a **Cancel removal** button. The results screen and its *Undo* are gone: add a library back with *Add libraries*. `POST /api/v1/users/remove-access` answers with what will happen; new `POST /api/v1/users/pending-removals/cancel`.
+
 ### Fixed
 - **A stalled disk no longer makes every page fail.** While another write holds the database lock, pages skip saving the session's "last seen" time and alert auto-resolutions (a later request saves them) instead of each waiting 30 s until the connection pool ran out (live 2026-11-18: about 60 errors in two bursts). A write that still can't get through is answered "database busy" (503, retry in 5 s) instead of a crash, logged as one warning a minute that clears itself once a write works again.
 - The "discord gateway still disconnected" warning clears itself when the bot reconnects.
 - The dashboard's "N unresolved errors" banner counted resolved problems too (live: "11 unresolved" with one open).
 
 ### Security
+- React Router updated to 7.18.7 (two advisories in its server-side rendering code, which WooSarr doesn't use).
 - Values in WooSarr's log lines (a typed username, an SSO provider name in the URL, an error text) have line breaks and other control characters shown escaped (`\n`), so they can't look like a new log line in `docker logs` or carry terminal escapes. Flagged by the new CodeQL scan (log injection).
 - CodeQL code scanning for the Python and TypeScript code and the workflows, on every push and pull request and weekly.
 - A console password reset or unlock (`python -m woosarr.admin`) shows as **Console (container)** on the audit trail, and a reset records what else it changed: generated or typed, unlocked, re-enabled, single sign-on turned off, sessions signed out.

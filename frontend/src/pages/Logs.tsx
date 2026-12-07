@@ -131,6 +131,8 @@ const ACTION_LABEL: Record<string, string> = {
   access_planned: "Access change (dry run)",
   access_skipped: "Change skipped",
   access_removed_admin: "Libraries removed by admin",
+  access_removal_requested: "Library removal requested by admin",
+  access_removal_cancelled: "Library removal cancelled by admin",
   access_restored_admin: "Libraries restored by admin",
   role_mapping_changed: "Role mapping changed",
   role_removed: "Deleted role removed",

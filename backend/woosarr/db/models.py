@@ -222,6 +222,24 @@ class ManualGrant(Base):
     granted_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 
+class PendingRemoval(Base):
+    """An admin's "Remove libraries" waiting for the sync to take the library away in Plex (P14-17).
+
+    Cleared once a run leaves the library unshared (or the user's Discord roles grant it); kept in
+    dry-run. last_error: why the last write failed (shown on the Users page)."""
+
+    __tablename__ = "pending_removals"
+    plex_user_id: Mapped[str] = mapped_column(
+        ForeignKey("plex_users.plex_user_id", ondelete="CASCADE"), primary_key=True
+    )
+    library_id: Mapped[str] = mapped_column(
+        ForeignKey("libraries.library_id", ondelete="CASCADE"), primary_key=True
+    )
+    requested_by: Mapped[str] = mapped_column(String(100))
+    requested_at: Mapped[datetime] = mapped_column(default=utcnow)
+    last_error: Mapped[str | None] = mapped_column(String(500), default=None)
+
+
 class LibraryState(Base):
     """Last observed live share state (what Plex said, not what we want)."""
 

@@ -10,7 +10,7 @@ from typing import Any
 from sqlalchemy import select
 
 from woosarr.core import names
-from woosarr.db.models import DiscordMember, DiscordRole, Library, PlexUser
+from woosarr.db.models import DiscordMember, DiscordRole, Library, PlexUser, ReactionPost
 
 log = logging.getLogger("woosarr.names")
 REFRESH_SECONDS = 60
@@ -22,6 +22,10 @@ def clean(name: str) -> str:
 
 def load_libraries(session: Any) -> dict[str, str]:
     return {lib.library_id: clean(lib.title) for lib in session.scalars(select(Library))}
+
+
+def load_posts(session: Any) -> dict[str, str]:
+    return {str(post_id): clean(title) for post_id, title in session.execute(select(ReactionPost.id, ReactionPost.title))}
 
 
 def load(session: Any) -> tuple[dict[str, str], dict[str, str]]:
@@ -50,9 +54,10 @@ def refresh(db: Any, discord_service: Any = None) -> None:
     with db.session() as s:
         discord, plex = load(s)
         libraries = load_libraries(s)
+        posts = load_posts(s)
     if discord_service is not None:
         discord.update(from_guild(getattr(discord_service, "_client", None)))
-    names.update(discord=discord, plex=plex, libraries=libraries)
+    names.update(discord=discord, plex=plex, libraries=libraries, posts=posts)
 
 
 async def run_refresher(db: Any, discord_service: Any = None) -> None:

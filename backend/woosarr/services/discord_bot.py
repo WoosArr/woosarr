@@ -22,6 +22,7 @@ from discord import app_commands
 from sqlalchemy import delete, select
 
 from woosarr.core import app_settings, kv
+from woosarr.core import names as log_names
 from woosarr.core import secret_store as names
 from woosarr.db.models import DiscordLink, Reaction, ReactionPost, utcnow
 from woosarr.db.session import Database
@@ -694,7 +695,7 @@ class _GuildFeatures:
         try:
             emoji = await emoji.edit(name=name, reason=reason[:500])
         except discord.HTTPException as exc:
-            log.warning("discord: emoji rename refused id=%s status=%s code=%s", emoji_id, exc.status, exc.code)
+            log.warning("discord: emoji rename refused %s (id=%s) status=%s code=%s", old, emoji_id, exc.status, exc.code)
             raise DiscordConfigError(f"Discord refused the rename: {exc.text or exc.status}") from None
         log.info("discord: emoji renamed id=%s %s -> %s", emoji_id, old, emoji.name)
         return _emoji_dict(emoji), old
@@ -706,7 +707,8 @@ class _GuildFeatures:
         try:
             await emoji.delete(reason=reason[:500])
         except discord.HTTPException as exc:
-            log.warning("discord: emoji delete refused id=%s status=%s code=%s", emoji_id, exc.status, exc.code)
+            log.warning("discord: emoji delete refused %s (id=%s) status=%s code=%s", gone["name"], emoji_id, exc.status,
+                        exc.code)
             raise DiscordConfigError(f"Discord refused to delete the emoji: {exc.text or exc.status}") from None
         log.info("discord: emoji deleted id=%s name=%s", emoji_id, gone["name"])
         return gone
@@ -757,7 +759,7 @@ class _GuildFeatures:
         emojis = [normalize_emoji(o["emoji"]) for o in post["options"]]
         missing = reaction_channel_missing(channel, guild, emojis)
         if missing:
-            log.warning("reaction post %s not published: bot lacks %s in #%s", post_id, ", ".join(missing),
+            log.warning("reaction post %s not published: bot lacks %s in #%s", log_names.post(post_id), ", ".join(missing),
                         channel.name)
             raise DiscordConfigError(f"The bot is missing {', '.join(missing)} in #{channel.name}. Allow it in the "
                                      "channel's permissions (Edit Channel → Permissions → the bot's role), then try "
@@ -802,15 +804,15 @@ class _GuildFeatures:
                         await message.pin(reason="WooSarr reaction post")
                     pinned = True
                 else:
-                    log.warning("reaction post %s not pinned: %s", post_id, why)
+                    log.warning("reaction post %s not pinned: %s", log_names.post(post_id), why)
         except discord.Forbidden as exc:
-            log.warning("reaction post %s: Discord refused (%s) in #%s", post_id, exc.text or exc, channel.name)
+            log.warning("reaction post %s: Discord refused (%s) in #%s", log_names.post(post_id), exc.text or exc, channel.name)
             raise DiscordConfigError(f"Discord refused: {exc.text or 'missing permissions'} in #{channel.name}. Check "
                                      "the bot's permissions in that channel (View Channel, Send Messages, Add "
                                      "Reactions, Read Message History, and Use External Emojis for other servers' "
                                      "emoji).") from None
         except discord.HTTPException as exc:
-            log.warning("reaction post %s: Discord error %s in #%s: %s", post_id, exc.status, channel.name, exc.text)
+            log.warning("reaction post %s: Discord error %s in #%s: %s", log_names.post(post_id), exc.status, channel.name, exc.text)
             raise DiscordConfigError(f"Discord answered {exc.status}: {exc.text or 'error'}. Try again.") from None
 
         def save(s):
@@ -829,7 +831,7 @@ class _GuildFeatures:
             before = self._reaction_roles(s, with_retired=True)[1]
             row = s.get(ReactionPost, post_id)
             if row.retired_options:
-                log.info("reaction post %s: emoji retired: %s", post_id,
+                log.info("reaction post %s: emoji retired: %s", log_names.post(post_id),
                          " ".join(str(r.get("emoji")) for r in row.retired_options))
             row.retired_options, row.clear_old_reactions = [], False
             return before
@@ -856,7 +858,7 @@ class _GuildFeatures:
                     cleared.append(emoji)
                     continue
                 except discord.HTTPException as exc:
-                    log.warning("reaction post %s: couldn't clear %s reactions: %s %s", post_id, emoji, exc.status,
+                    log.warning("reaction post %s: couldn't clear %s reactions: %s %s", log_names.post(post_id), emoji, exc.status,
                                 exc.text)
                     clear_ok, why = False, f"Discord refused ({exc.status})"
             if reaction.me:
@@ -864,14 +866,14 @@ class _GuildFeatures:
                     await message.remove_reaction(reaction.emoji, guild.me)
                     removed_own.append(emoji)
                 except discord.HTTPException as exc:
-                    log.warning("reaction post %s: couldn't take the bot's %s reaction off: %s %s", post_id, emoji,
+                    log.warning("reaction post %s: couldn't take the bot's %s reaction off: %s %s", log_names.post(post_id), emoji,
                                 exc.status, exc.text)
         if clear and not clear_ok and any(normalize_emoji(str(r.emoji)) not in counted for r in message.reactions):
-            log.warning("reaction post %s: old reactions not cleared: %s", post_id, why)
+            log.warning("reaction post %s: old reactions not cleared: %s", log_names.post(post_id), why)
             notes.append(f"Old reactions weren't removed ({why}); they stay on the message but no longer give "
                          "roles.")
         if removed_own or cleared:
-            log.info("reaction post %s: bot reactions removed=%s, all reactions cleared=%s", post_id,
+            log.info("reaction post %s: bot reactions removed=%s, all reactions cleared=%s", log_names.post(post_id),
                      " ".join(removed_own) or "-", " ".join(cleared) or "-")
         return notes
 
@@ -989,12 +991,12 @@ class _GuildFeatures:
         for post_id, channel_id, message_id, emojis in posts:
             channel = guild.get_channel(int(channel_id)) if channel_id else None
             if not isinstance(channel, discord.TextChannel):
-                log.warning("reaction post %s: channel %s not found", post_id, channel_id)
+                log.warning("reaction post %s: channel %s not found", log_names.post(post_id), channel_id)
                 continue
             try:
                 msg = await channel.fetch_message(int(message_id))
             except (discord.NotFound, discord.Forbidden) as exc:
-                log.warning("reaction post %s: message %s unavailable (%s)", post_id, message_id, exc)
+                log.warning("reaction post %s: message %s unavailable (%s)", log_names.post(post_id), message_id, exc)
                 continue
             wanted = set(emojis)
             rows: set[tuple[str, str]] = set()
@@ -1019,10 +1021,10 @@ class _GuildFeatures:
                     dropped = [e for o in post.options or [] for e in o.get("former") or []
                                if normalize_emoji(e) not in used]
                     post.options = [{k: v for k, v in o.items() if k != "former" or v} for o in options]
-                    log.info("reaction post %s: old emoji no longer used, dropped: %s", post_id, " ".join(dropped))
+                    log.info("reaction post %s: old emoji no longer used, dropped: %s", log_names.post(post_id), " ".join(dropped))
 
             await self.run_db(replace)
-            log.info("reaction post %s: %s reactions read", post_id, len(rows))
+            log.info("reaction post %s: %s reactions read", log_names.post(post_id), len(rows))
         after = await self.run_db(lambda s: self._reaction_roles(s)[1])
         if not features.available(await self.features_now(), "reaction_posts")[0]:
             return
@@ -1084,7 +1086,7 @@ class _GuildFeatures:
                     msg = await channel.fetch_message(int(message_id))
                     await msg.edit(content=text, allowed_mentions=discord.AllowedMentions.none(), **extra)
                 except (discord.NotFound, discord.Forbidden, discord.HTTPException) as exc:
-                    log.warning("reaction post %s not updated: %s", post_id, exc)
+                    log.warning("reaction post %s not updated: %s", log_names.post(post_id), exc)
                     continue
 
                 def save(s, post_id=post_id, text=text, relabel=relabel):
@@ -1098,7 +1100,7 @@ class _GuildFeatures:
 
                 await self.run_db(save)
                 edited += 1
-                log.info("reaction post %s %s updated in Discord", post_id, "text and buttons" if relabel else "text")
+                log.info("reaction post %s %s updated in Discord", log_names.post(post_id), "text and buttons" if relabel else "text")
             if not self._post_again:
                 return edited
 
@@ -1218,7 +1220,8 @@ class _GuildFeatures:
             for item in await self.run_db(invite_welcome.due, server):
                 if not st.invite_welcome:
                     await self.run_db(invite_welcome.mark, item.invite_id)
-                    log.info("invite %s: welcome message is turned off", item.invite_id)
+                    log.info("invite %s for discord %s: welcome message is turned off", item.invite_id,
+                             item.discord_user_id)
                     continue
                 features = invite_welcome.needs_verified(st, bool(client.request_name))
                 text = invite_welcome.compose(st, item.values, verified=item.verified,
@@ -1689,7 +1692,8 @@ class DiscordService(_GuildFeatures, discord_requests.RequestCommands):
 
         plex_id, message = await asyncio.to_thread(work)
         if plex_id is not None:
-            log.info("discord %s linked by admin discord %s to plex user %s", target.id, actor.id, plex_id)
+            log.info("discord %s linked by admin discord %s to Plex user %s", target.id, actor.id,
+                     log_names.plex_user(plex_id))
             self.trigger([plex_id], f"linked by discord admin {actor.id}")
         await interaction.followup.send(message, ephemeral=True)
 

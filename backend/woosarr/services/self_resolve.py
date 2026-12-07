@@ -70,7 +70,7 @@ RULES: tuple[Rule, ...] = (
     # Over when something works again.
     _r("woosarr.stall", r"^WooSarr's event loop is blocked", "the event loop ran again", key="loop"),
     _r("woosarr.seerr", r".", "Seerr answered again", key="seerr"),
-    _r("woosarr.requests", r"^request poll stopped|^request poll: request \d+ skipped", "Seerr answered again",
+    _r("woosarr.requests", r"^request poll stopped|^request poll: request \d+ (?:\([^()]*\) )?skipped", "Seerr answered again",
        key="seerr"),
     _r("discord.gateway", r"heartbeat blocked|Can't keep up", "the Discord connection is healthy again", key="discord"),
     _r("discord.client", r"^Attempting a reconnect", "the bot reconnected to Discord", key="discord"),
@@ -82,7 +82,7 @@ RULES: tuple[Rule, ...] = (
        "the bot connected to Discord and applied them", key="discord"),
     _r("woosarr.sync", r"^sync aborted while reading inventory|^batch share read failed|^sync run crashed",
        "a later sync finished without errors", key="sync"),
-    _r("woosarr.discord", r"^reaction post (\d+) not published", "the post was published", key="reaction_post:{0}"),
+    _r("woosarr.discord", r"^reaction post (\d+)(?: \([^()]*\))? not published", "the post was published", key="reaction_post:{0}"),
     _r("woosarr.app", r"^no admin account yet", "the first admin account was created", key="admin"),
 )
 

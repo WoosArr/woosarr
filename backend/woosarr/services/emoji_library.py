@@ -527,17 +527,17 @@ class EmojiLibrary:
             if exc.status in MISSING_STATUSES:
                 with self._lock:
                     self._missing[url] = time.time()
-                log.info("emoji library: image gone from source (HTTP %s), hidden for a day source=%s id=%s",
-                         exc.status, item.source, item.id)
+                log.info("emoji library: image gone from source (HTTP %s), hidden for a day source=%s emoji=%s",
+                         exc.status, item.source, f"{item.name} ({item.id})")
                 raise EmojiLibraryError(f"{LABELS[item.source]} no longer has this image") from None
-            log.warning("emoji library: image fetch failed source=%s id=%s: %s", item.source, item.id, exc)
+            log.warning("emoji library: image fetch failed source=%s emoji=%s: %s", item.source, f"{item.name} ({item.id})", exc)
             raise EmojiLibraryError(f"{LABELS[item.source]} didn't send the image: {exc}") from None
         except (requests.RequestException, EmojiLibraryError) as exc:
-            log.warning("emoji library: image fetch failed source=%s id=%s: %s", item.source, item.id, _describe(exc))
+            log.warning("emoji library: image fetch failed source=%s emoji=%s: %s", item.source, f"{item.name} ({item.id})", _describe(exc))
             raise EmojiLibraryError(f"{LABELS[item.source]} didn't send the image: {_describe(exc)}") from None
         kind = sniff(data)
         if kind is None:
-            log.warning("emoji library: not an image source=%s id=%s bytes=%d", item.source, item.id, len(data))
+            log.warning("emoji library: not an image source=%s emoji=%s bytes=%d", item.source, f"{item.name} ({item.id})", len(data))
             raise EmojiLibraryError("the source sent something that isn't a PNG, GIF, JPEG or WebP image")
         try:
             _write_atomic(path, data)

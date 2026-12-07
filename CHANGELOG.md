@@ -25,6 +25,7 @@ All notable changes. Versions follow [semver](https://semver.org); images are pu
 - The dashboard's "N unresolved errors" banner counted resolved problems too (live: "11 unresolved" with one open).
 
 ### Security
+- React Router updated to 7.18.7 (two advisories in its server-side rendering code, which WooSarr doesn't use).
 - Values in WooSarr's log lines (a typed username, an SSO provider name in the URL, an error text) have line breaks and other control characters shown escaped (`\n`), so they can't look like a new log line in `docker logs` or carry terminal escapes. Flagged by the new CodeQL scan (log injection).
 - CodeQL code scanning for the Python and TypeScript code and the workflows, on every push and pull request and weekly.
 - A console password reset or unlock (`python -m woosarr.admin`) shows as **Console (container)** on the audit trail, and a reset records what else it changed: generated or typed, unlocked, re-enabled, single sign-on turned off, sessions signed out.

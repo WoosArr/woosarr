@@ -307,6 +307,7 @@ class SyncService:
                 results.append(entry)
                 if uid in snap.owner_ids:
                     entry.update(manual_removed=[], error="the server owner always has every library")
+                    log.info("removal by %s: user=%s refused (the server owner always has every library)", actor, uid)
                     continue
                 remove, keep = impact.removal_split(snap, settings, uid, current, wanted)
                 entry.update(removed=sorted(remove), kept_by_roles=sorted(keep), not_shared=sorted(wanted - current))
@@ -314,6 +315,15 @@ class SyncService:
                 # shared: nothing to do. The run re-checks each against Plex.
                 pairs = sorted(remove | set(manual))
                 if not pairs:
+                    # Said in the log too: the page's message is gone once read (live 2026-12-07: a
+                    # removal of externally shared libraries the members' roles also grant).
+                    why = []
+                    if keep:
+                        why.append(f"kept by their Discord roles {sorted(keep)} (remove the role or change the "
+                                   "role mapping instead)")
+                    if wanted - current:
+                        why.append(f"not shared {sorted(wanted - current)}")
+                    log.info("removal by %s: nothing to do for user=%s: %s", actor, uid, "; ".join(why) or "nothing asked")
                     continue
                 for lib in pairs:
                     row = s.get(PendingRemoval, (uid, lib))

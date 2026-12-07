@@ -101,6 +101,17 @@ class RemoveAccessTests(Base):
         self.assertEqual(self.gw.shares["12"], {"2", "3"})
         self.assertEqual(self.pending(), [])
 
+    def test_nothing_to_do_says_why_in_the_log(self):
+        with self.assertLogs("woosarr.sync", "INFO") as logs:
+            [r] = self.sync.request_removal(["11"], ["1", "9"], "admin:test")  # alice's roles grant 1
+        self.assertEqual((r["kept_by_roles"], r["not_shared"]), (["1"], ["9"]))
+        self.assertEqual(self.pending(), [])
+        line = next(m for m in logs.output if "nothing to do" in m)
+        self.assertIn("user=11", line)
+        self.assertIn("kept by their Discord roles ['1']", line)
+        self.assertIn("not shared ['9']", line)
+        self.assertFalse(any("removal queued" in m for m in logs.output))
+
     def test_owner_refused(self):
         with self.db.session() as s:
             s.get(PlexUser, "12").is_owner = True

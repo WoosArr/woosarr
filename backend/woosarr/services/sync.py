@@ -25,8 +25,16 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import delete, func, select
 
-from woosarr.core import app_settings
-from woosarr.db.models import Library, ManualGrant, PendingRemoval, PlexInvite, utcnow
+from woosarr.core import app_settings, names
+from woosarr.db.models import (
+    DiscordRole,
+    Library,
+    ManualGrant,
+    PendingRemoval,
+    PlexInvite,
+    PlexUser,
+    utcnow,
+)
 from woosarr.db.session import Database
 from woosarr.plex_gateway import PlexGateway
 from woosarr.services import audit, cleanup, impact, inventory, invites, self_resolve
@@ -299,6 +307,11 @@ class SyncService:
         with self._db.session() as s:
             settings = app_settings.load(s)
             snap = load_snapshot(s)
+            # Names for the log lines (ids alone don't say much to whoever reads them).
+            titles = dict(s.execute(select(Library.library_id, Library.title)).all())
+            role_names = dict(s.execute(select(DiscordRole.role_id, DiscordRole.name)).all())
+            usernames = dict(s.execute(select(PlexUser.plex_user_id, PlexUser.username)).all())
+            title = lambda lib: titles.get(lib, f"library {lib}")
             for uid in dict.fromkeys(plex_user_ids):
                 current = snap.cached_shares.get(uid, frozenset())
                 manual = sorted(snap.manual.get(uid, frozenset()) & wanted)
@@ -307,7 +320,8 @@ class SyncService:
                 results.append(entry)
                 if uid in snap.owner_ids:
                     entry.update(manual_removed=[], error="the server owner always has every library")
-                    log.info("removal by %s: user=%s refused (the server owner always has every library)", actor, uid)
+                    log.info("removal by %s: %s refused: the server owner always has every library", actor,
+                             usernames.get(uid, uid))
                     continue
                 remove, keep = impact.removal_split(snap, settings, uid, current, wanted)
                 entry.update(removed=sorted(remove), kept_by_roles=sorted(keep), not_shared=sorted(wanted - current))
@@ -317,13 +331,22 @@ class SyncService:
                 if not pairs:
                     # Said in the log too: the page's message is gone once read (live 2026-12-07: a
                     # removal of externally shared libraries the members' roles also grant).
+                    state = user_state(snap, uid, settings, current)
+                    roles = state.role_ids if state else frozenset()
                     why = []
+                    for lib in sorted(keep, key=lambda x: title(x).lower()):
+                        granting = sorted((role_names.get(r, "an unknown role") for r in roles
+                                           if lib in snap.role_map.get(r, ())), key=str.lower)
+                        why.append(f"{title(lib)} stays because their Discord "
+                                   f"{'role' if len(granting) == 1 else 'roles'} {_and(granting)} "
+                                   f"{'grants' if len(granting) == 1 else 'grant'} it")
                     if keep:
-                        why.append(f"kept by their Discord roles {sorted(keep)} (remove the role or change the "
-                                   "role mapping instead)")
+                        why[-1] += " (take the role away in Discord, or change the role mapping on the Roles page)"
                     if wanted - current:
-                        why.append(f"not shared {sorted(wanted - current)}")
-                    log.info("removal by %s: nothing to do for user=%s: %s", actor, uid, "; ".join(why) or "nothing asked")
+                        why.append(f"{_and(sorted((title(x) for x in wanted - current), key=str.lower))} "
+                                   "isn't shared with them")
+                    log.info("removal by %s: nothing to do for %s: %s", actor, usernames.get(uid, uid),
+                             "; ".join(why) or "nothing was chosen")
                     continue
                 for lib in pairs:
                     row = s.get(PendingRemoval, (uid, lib))
@@ -336,8 +359,10 @@ class SyncService:
                              removed=entry["removed"], kept_by_roles=entry["kept_by_roles"], manual_removed=manual,
                              not_shared=entry["not_shared"])
         if queued:
-            log.info("removal queued by %s: users=%s libraries=%s dry_run=%s", actor, queued, sorted(wanted),
-                     settings.dry_run)
+            log.info("removal queued by %s: %s from %s (%s)%s", actor,
+                     _and(sorted((title(x) for x in wanted), key=str.lower)),
+                     _plural(len(queued), "user"), ", ".join(usernames.get(u, u) for u in queued),
+                     "; dry-run, so Plex isn't changed" if settings.dry_run else "")
             self.trigger(queued, f"libraries removed by {actor}", delay=0)
         return results
 
@@ -354,7 +379,8 @@ class SyncService:
             for uid, dropped in sorted(by_user.items()):
                 audit.record(s, actor, "access_removal_cancelled", "plex_user", uid, library_ids=sorted(dropped))
         if rows:
-            log.info("removal cancelled by %s: %s", actor, {u: sorted(v) for u, v in sorted(by_user.items())})
+            log.info("removal cancelled by %s: %s", actor,
+                     "; ".join(f"{names.user_names([u])} keeps {names.library_names(v)}" for u, v in sorted(by_user.items())))
         return len(rows)
 
     def restore_access(self, items: Iterable[dict], actor: str) -> list[dict[str, object]]:
@@ -514,8 +540,8 @@ class SyncService:
             s.execute(delete(PendingRemoval).where(PendingRemoval.plex_user_id == uid,
                                                    PendingRemoval.library_id.in_(pending)))
             s.execute(delete(ManualGrant).where(ManualGrant.plex_user_id == uid, ManualGrant.library_id.in_(pending)))
-        log.info("removal done for user=%s: libraries=%s%s", uid, sorted(pending - kept),
-                 f" (kept by roles: {sorted(kept)})" if kept else "")
+        log.info("removal done for user=%s: removed %s%s", uid, names.library_names(pending - kept),
+                 f"; kept {names.library_names(kept)} (their Discord roles grant it)" if kept else "")
 
     def _removals_failed(self, uid: str, pending: frozenset[str], exc: Exception) -> None:
         """Keep the removals for the next run and say why on the Users page."""
@@ -527,6 +553,18 @@ class SyncService:
                     row.last_error = message
         except Exception:  # the sync error itself is logged by the caller
             log.exception("could not record the failed removal for user=%s", uid)
+
+
+def _and(items: list[str]) -> str:
+    """"A", "A and B", "A, B and C"."""
+    items = list(items)
+    if len(items) <= 1:
+        return "".join(items) or "nothing"
+    return f"{', '.join(items[:-1])} and {items[-1]}"
+
+
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}" + ("" if n == 1 else "s")
 
 
 def _audit_plan(session, plan: Plan, skipped: str | None, reason: str, dry_run: bool) -> None:

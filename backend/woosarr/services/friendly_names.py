@@ -1,5 +1,5 @@
-"""Keeps core/names.py's id -> name map current: Discord members, roles, channels and server,
-and Plex users, read from WooSarr's caches every minute."""
+"""Keeps core/names.py's id -> name maps current: Discord members, roles, channels and server,
+Plex users and libraries, read from WooSarr's caches every minute."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from typing import Any
 from sqlalchemy import select
 
 from woosarr.core import names
-from woosarr.db.models import DiscordMember, DiscordRole, PlexUser
+from woosarr.db.models import DiscordMember, DiscordRole, Library, PlexUser
 
 log = logging.getLogger("woosarr.names")
 REFRESH_SECONDS = 60
@@ -18,6 +18,10 @@ REFRESH_SECONDS = 60
 
 def clean(name: str) -> str:
     return " ".join(name.replace("(", "[").replace(")", "]").split())[:80]
+
+
+def load_libraries(session: Any) -> dict[str, str]:
+    return {lib.library_id: clean(lib.title) for lib in session.scalars(select(Library))}
 
 
 def load(session: Any) -> tuple[dict[str, str], dict[str, str]]:
@@ -45,9 +49,10 @@ def from_guild(client: Any) -> dict[str, str]:
 def refresh(db: Any, discord_service: Any = None) -> None:
     with db.session() as s:
         discord, plex = load(s)
+        libraries = load_libraries(s)
     if discord_service is not None:
         discord.update(from_guild(getattr(discord_service, "_client", None)))
-    names.update(discord=discord, plex=plex)
+    names.update(discord=discord, plex=plex, libraries=libraries)
 
 
 async def run_refresher(db: Any, discord_service: Any = None) -> None:

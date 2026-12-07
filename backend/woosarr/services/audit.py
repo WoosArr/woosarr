@@ -34,10 +34,12 @@ def record(
         names=audit_names.names_for(session, actor, action, target_type, target_id, details),
     )
     session.add(entry)
-    # Mirror into the app log so remote diagnosis via /api/v1/logs sees it too.
+    # Mirror into the app log so remote diagnosis via /api/v1/logs sees it too, with names next to
+    # the ids in the details ("removed: ['Anime Movies (4)']"), as the audit trail shows them.
     log.info(
         "audit actor=%s action=%s target=%s:%s dry_run=%s details=%s",
-        actor, action, target_type, target_id, dry_run, details,
+        actor, action, target_type, target_id, dry_run,
+        audit_names.details_named(action, target_type, details, entry.names or {}),
     )
     return entry
 

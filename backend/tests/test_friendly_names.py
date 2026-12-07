@@ -25,10 +25,18 @@ class FriendlyNameTests(unittest.TestCase):
         client = SimpleNamespace(is_ready=lambda: True, guild_id=int(GUILD), get_guild=lambda _g: guild,
                                  user=SimpleNamespace(id=42424242424242424242, name="WooSarr"))
         friendly_names.refresh(self.h.app.state.db, SimpleNamespace(_client=client))
-        self.addCleanup(names.update, {}, {})
+        self.addCleanup(names.update, {}, {}, {})
 
     def tearDown(self):
         self.h.close()
+
+    def test_library_ids_and_lists_get_names(self):
+        names.update(plex={"183715749": "Plex rwoot_plex"}, libraries={"4": "Anime Movies", "6": "TV"})
+        self.assertEqual(names.annotate("user=183715749 remove library=4 reason=x"),
+                         "user=183715749 (Plex rwoot_plex) remove library=4 (Anime Movies) reason=x")
+        self.assertEqual(names.annotate("inventory libraries=4 users=3"), "inventory libraries=4 users=3")
+        self.assertEqual(names.library_names(["6", "4", "9"]), "9, Anime Movies, TV")
+        self.assertEqual(names.user_names(["183715749", "7"]), "rwoot_plex, 7")
 
     def test_ids_in_a_warning_get_names(self):
         logging.getLogger("discord.app_commands.tree").error(

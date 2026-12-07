@@ -11,7 +11,16 @@ from sqlalchemy import select
 from tests.helpers import AppHarness
 from tests.test_invite_unlink import Base
 from woosarr.core import app_settings
-from woosarr.db.models import AuditLog, DiscordLink, Library, ManualGrant, PendingRemoval, PlexUser
+from woosarr.db.models import (
+    AuditLog,
+    DiscordLink,
+    DiscordRole,
+    Library,
+    ManualGrant,
+    PendingRemoval,
+    PlexUser,
+    RoleLibrary,
+)
 from woosarr.dev.demo import ALICE, SERIES_FANS
 from woosarr.plex_gateway import PlexUser as GwUser
 from woosarr.services import cleanup
@@ -102,15 +111,27 @@ class RemoveAccessTests(Base):
         self.assertEqual(self.pending(), [])
 
     def test_nothing_to_do_says_why_in_the_log(self):
+        """With names, not ids (owner 2026-12-07: "Name the role(s) in the log. Not the role number")."""
+        with self.db.session() as s:
+            s.add_all([DiscordRole(role_id="movies", name="Movie Night"), DiscordRole(role_id="tv", name="Series Fans")])
+            s.add(RoleLibrary(role_id="tv", library_id="1"))  # Movies from two of alice's roles
+        self.gw.shares["11"] = {"1", "2"}
+        self.sync.run_now(None, "cache shares")
         with self.assertLogs("woosarr.sync", "INFO") as logs:
-            [r] = self.sync.request_removal(["11"], ["1", "9"], "admin:test")  # alice's roles grant 1
-        self.assertEqual((r["kept_by_roles"], r["not_shared"]), (["1"], ["9"]))
+            [r] = self.sync.request_removal(["11"], ["1", "2", "3"], "admin:test")
+        self.assertEqual((r["kept_by_roles"], r["not_shared"]), (["1", "2"], ["3"]))
         self.assertEqual(self.pending(), [])
         line = next(m for m in logs.output if "nothing to do" in m)
-        self.assertIn("user=11", line)
-        self.assertIn("kept by their Discord roles ['1']", line)
-        self.assertIn("not shared ['9']", line)
+        self.assertIn("nothing to do for alice: Movies stays because their Discord roles Movie Night and Series Fans "
+                      "grant it; TV stays because their Discord role Series Fans grants it (take the role away in "
+                      "Discord, or change the role mapping on the Roles page); Kids isn't shared with them", line)
         self.assertFalse(any("removal queued" in m for m in logs.output))
+
+    def test_queued_line_names_libraries_and_users(self):
+        with self.assertLogs("woosarr.sync", "INFO") as logs:
+            self.sync.request_removal(["12"], ["1", "2"], "admin:test")
+        self.assertIn("removal queued by admin:test: Movies and TV from 1 user (friendly_fred)",
+                      next(m for m in logs.output if "removal queued" in m))
 
     def test_owner_refused(self):
         with self.db.session() as s:

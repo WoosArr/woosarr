@@ -428,7 +428,7 @@ class PollTests(Base):
         with self.assertLogs("woosarr.requests", "INFO") as logs:
             notes = self.svc.poll()
         self.assertEqual([n.state for n in notes], ["approved"])
-        self.assertTrue(any(f"request {self.rid} skipped this round" in line for line in logs.output))
+        self.assertTrue(any(re.search(rf"request {self.rid} \([^()]+\) skipped this round", line) for line in logs.output))
         self.assertTrue(any("1 skipped (Seerr error)" in line for line in logs.output))
 
     def test_poll_stops_when_seerr_is_unreachable(self):

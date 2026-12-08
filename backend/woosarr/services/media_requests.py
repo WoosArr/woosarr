@@ -20,10 +20,11 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from woosarr.core import app_settings, auth, kv
+from woosarr.core import names as log_names
 from woosarr.core import secret_store as names
 from woosarr.db.models import DiscordLink, DiscordMember, MediaRequest, PlexUser, utcnow
 from woosarr.db.session import Database
@@ -266,7 +267,8 @@ class RequestService:
                 found = self._match(self._seerr_users(client, fresh=True), plex)
         except SeerrError as exc:
             self._failed(exc)
-            log.warning("seerr user lookup for plex %s failed: %s", plex.plex_user_id, exc)
+            log.warning("seerr user lookup for Plex user %s failed: %s", log_names.plex_user(plex.plex_user_id, plex.username),
+                        exc)
             raise RequestDenied(f"Seerr isn't answering right now ({safe(str(exc), 200)}). Try again later.") from None
         self._ok()
         if found is None:
@@ -376,8 +378,9 @@ class RequestService:
             audit.record(s, actor, "request_created", "media_request", str(req["id"]), media_type=media_type,
                          tmdb_id=tmdb_id, title=item.title, seasons=sorted(seasons or []), state=state,
                          seerr_user_id=who.seerr_user_id, plex_user=who.plex_username)
-        log.info("request %s created for discord %s as seerr user %s: %s %s (%s)", req["id"], discord_user_id,
-                 who.seerr_user_id, media_type, item.title, state)
+        log.info("request %s created for discord %s as Seerr user %s: %s %s (%s)", req["id"], discord_user_id,
+                 f"{who.plex_username} ({who.seerr_user_id})" if who.plex_username else who.seerr_user_id,
+                 media_type, item.title, state)
         what = f"**{safe(item.title, 200)}**" + (f" ({item.year})" if item.year else "")
         return Outcome(True, f"Requested {what}: {STATE_TEXT.get(state, state)}.", state, row_id)
 
@@ -450,7 +453,9 @@ class RequestService:
         with self._db.session() as s:
             settings = app_settings.load(s)
             notify, auto_retry = settings.request_notify, settings.request_auto_retry
-            rows = [(r.id, r.seerr_request_id) for r in s.scalars(select(MediaRequest).where(checked()))]
+            open_requests = list(s.scalars(select(MediaRequest).where(checked())))
+            rows = [(r.id, r.seerr_request_id) for r in open_requests]
+            titles = {r.seerr_request_id: log_names.plain(r.title) for r in open_requests}
         out: list[Notice] = []
         changed = skipped = failures = 0
         due: list[int] = []
@@ -467,9 +472,11 @@ class RequestService:
                     # One request answering an error (live: Seerr answered 502 for one request while the
                     # others worked) mustn't keep the requests after it from being checked.
                     if exc.status is None or exc.status == 401 or failures >= 2:
-                        log.warning("request poll stopped at %s: %s", request_id, exc)
+                        log.warning("request poll stopped at request %s (%s): %s", request_id,
+                                    titles.get(request_id, "?"), exc)
                         break
-                    log.warning("request poll: request %s skipped this round: %s", request_id, exc)
+                    log.warning("request poll: request %s (%s) skipped this round: %s", request_id,
+                                titles.get(request_id, "?"), exc)
                     skipped += 1
                     continue
             failures = 0
@@ -507,6 +514,14 @@ def checked():
     """The requests poll() re-reads: open ones, and failed or declined ones for RECHECK_DAYS."""
     return or_(MediaRequest.status.in_(OPEN_STATES),
                MediaRequest.status.in_(RECHECK_STATES) & (MediaRequest.status_at >= utcnow() - timedelta(days=RECHECK_DAYS)))
+
+
+def on_dashboard():
+    """Dashboard tiles leave out requests removed from Seerr more than CLOSED_VISIBLE_DAYS ago, as the
+    Requests page does; every other request still counts there, however old."""
+    cutoff = utcnow() - timedelta(days=CLOSED_VISIBLE_DAYS)
+    return or_(MediaRequest.status != "deleted",
+               func.coalesce(MediaRequest.status_at, MediaRequest.updated_at) >= cutoff)
 
 
 def next_retry_at(row: MediaRequest, auto_retry: bool = True) -> Any:

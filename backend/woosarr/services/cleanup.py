@@ -29,6 +29,7 @@ from woosarr.db.models import (
     Library,
     LibraryState,
     ManualGrant,
+    PendingRemoval,
     ReactionPost,
     RoleLibrary,
     Setting,
@@ -87,6 +88,7 @@ def forget_removed_libraries(session: Session, only: set[str] | None = None) -> 
         return []
     session.execute(delete(RoleLibrary).where(RoleLibrary.library_id.in_(ids)))
     session.execute(delete(ManualGrant).where(ManualGrant.library_id.in_(ids)))
+    session.execute(delete(PendingRemoval).where(PendingRemoval.library_id.in_(ids)))
     session.execute(delete(LibraryState).where(LibraryState.library_id.in_(ids)))
     out = []
     for lib_id in sorted(touched):
@@ -99,7 +101,8 @@ def forget_removed_libraries(session: Session, only: set[str] | None = None) -> 
                  lib_id, lib.title, len(entry["role_ids"]), len(entry["manual_grants"]))
         out.append(entry)
     if widgets:
-        log.info("removed libraries %s from %d dashboard widget filter(s)", sorted(ids), widgets)
+        log.info("removed libraries %s from %d dashboard widget filter(s)",
+                 ", ".join(f"{gone[i].title} ({i})" for i in sorted(ids)), widgets)
     return out
 
 

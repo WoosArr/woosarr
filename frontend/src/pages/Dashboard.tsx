@@ -315,7 +315,7 @@ function emojiSlots(ins: Insights | null, id: WidgetId): { used: number; limit: 
   return { used: id === "stat_emoji" ? e.static : e.animated, limit: e.limit };
 }
 
-/** "WooSarr 1.3.0-dev.14 · develop · ba15809 · 25 Oct 2026" and whether it's the newest build of its channel. */
+/** "WooSarr 1.2.1-dev.14 · develop · ba15809 · 25 Oct 2026" and whether it's the newest build of its channel. */
 function VersionLine({ status }: { status: StatusOut }) {
   const b = status.build;
   const u = status.update;
@@ -800,7 +800,7 @@ function AccessChart({ ins }: { ins: Insights | null }) {
 
 const ACTION_TEXT: Record<string, string> = {
   link_self: "linked their Plex account", link_admin: "linked a user", unlink_self: "unlinked themselves",
-  unlink_admin: "unlinked a user", invite_sent: "sent a Plex invite", invite_accepted: "invite accepted", invite_welcome: "welcome message",
+  unlink_admin: "unlinked a user", invite_sent: "sent a Plex invite", invite_accepted: "invite accepted", invite_welcome: "welcome message", link_help_dm: "link help DM",
   role_mapping_changed: "changed role libraries", settings_changed: "changed settings", library_exempt: "changed an exemption",
   request_created: "requested media", reaction_added: "reacted on a post", reaction_removed: "removed a reaction",
   login_failed: "failed to sign in", error_resolved: "resolved an error", discord_avatar_set: "changed the bot avatar",

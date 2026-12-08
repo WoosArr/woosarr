@@ -36,6 +36,11 @@ async function saveLayout(page: Page) {
   ]);
 }
 
+/** The signed-in session's CSRF token, for writes made with page.request. */
+async function csrf(page: Page): Promise<string> {
+  return (await (await page.request.get("/api/v1/auth/status")).json()).csrf_token as string;
+}
+
 test.beforeEach(({ page }) => watchConsole(page));
 test.afterEach(() => expect(errors, "browser console errors / CSP violations").toEqual([]));
 
@@ -152,7 +157,7 @@ test("reaction post draft with emoji and roles", async ({ page }) => {
   await expect(page.getByText(/Series Fans · 0/)).toBeVisible();
 });
 
-test("remove libraries: tri-state boxes, impact preview, undo", async ({ page }) => {
+test("remove libraries: tri-state boxes, impact preview, pending removal, cancel", async ({ page }) => {
   await login(page);
   await page.goto("/users");
   await page.getByLabel("Select alice").check();
@@ -171,11 +176,14 @@ test("remove libraries: tri-state boxes, impact preview, undo", async ({ page })
   await expect(dialog.getByText("— will be removed")).toHaveCount(0);
   await box("Family Videos").click();
   await dialog.getByRole("button", { name: "Remove 1 library" }).click();
-  await expect(dialog.getByText(/Dry-run is on/)).toBeVisible();
-  await expect(dialog.getByText(/removed Family Videos/)).toBeVisible();
-  await dialog.getByRole("button", { name: "Undo" }).click();
-  await expect(dialog.getByText(/Reverted/)).toBeVisible();
-  await dialog.getByRole("button", { name: "Done" }).click();
+  // Handed to the sync like adding (P14-17): the window closes at once.
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByText(/Removing from 1 user in the background \(dry-run/)).toBeVisible();
+  const bob = page.getByRole("row", { name: /bob/ });
+  await expect(bob.getByText("pending removal")).toBeVisible();  // dry-run: stays pending
+  await bob.getByRole("button", { name: "Cancel removing Family Videos from bob" }).click();
+  await expect(page.getByText("bob keeps Family Videos.")).toBeVisible();
+  await expect(bob.getByText("pending removal")).toHaveCount(0);
 });
 
 test("settings show the impact of going live", async ({ page }) => {
@@ -218,6 +226,28 @@ test("theme, colour-vision palette and API key", async ({ page }) => {
   expect(key).toMatch(/^wsk_[0-9a-f]{8}_/);
   const res = await page.request.get("/api/v1/logs?limit=1", { headers: { Authorization: `Bearer ${key}` } });
   expect(res.status()).toBe(200);
+});
+
+test("config export downloads in the browser", async ({ page }) => {
+  await login(page);
+  await page.goto("/settings?tab=export");  // old link: lands on Export / Import
+  await expect(page.getByRole("heading", { name: "Export", exact: true })).toBeVisible();
+  const axe = await new AxeBuilder({ page }).analyze();
+  expect(axe.violations).toEqual([]);
+  await page.getByRole("checkbox", { name: /Audit history/ }).uncheck();
+  await page.getByRole("switch", { name: /Include tokens and secrets/ }).check();
+  const go = page.getByRole("button", { name: "Download export" });
+  await page.getByLabel("Passphrase", { exact: true }).fill("too short");
+  await expect(go).toBeDisabled();
+  await page.getByLabel("Passphrase", { exact: true }).fill("e2e export passphrase");
+  await page.getByLabel("Passphrase again").fill("e2e export passphrase");
+  const [download] = await Promise.all([page.waitForEvent("download"), go.click()]);
+  expect(download.suggestedFilename()).toMatch(/^woosarr-config-\d{4}-\d{2}-\d{2}\.json$/);
+  const doc = JSON.parse(await (await download.createReadStream()).toArray().then((c) => Buffer.concat(c).toString()));
+  expect(doc.kind).toBe("woosarr-config");
+  expect(Object.keys(doc.parts)).not.toContain("audit");
+  expect(doc.secrets.cipher).toBe("aes-256-gcm");
+  await expect(page.getByText("Export downloaded.")).toBeVisible();
 });
 
 test("settings tabs: username linking limited to a role", async ({ page }) => {
@@ -625,4 +655,30 @@ test("mobile layout uses a drawer for navigation", async ({ page }) => {
   await page.getByRole("button", { name: "Open navigation" }).click();
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Libraries" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Libraries" })).toBeVisible();
+});
+
+// Last: the full sync after an import tidies demo data other tests use (roles deleted in Discord).
+test("config import: preview, choose parts, import", async ({ page }) => {
+  await login(page);
+  const exported = await (await page.request.post("/api/v1/config/export", {
+    data: { parts: ["settings", "audit"] }, headers: { "X-CSRF-Token": await csrf(page) } })).json();
+  await page.goto("/settings?tab=transfer");
+  await page.getByLabel("Export file").setInputFiles({ name: "woosarr-config.json", mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(exported)) });
+  await page.getByRole("button", { name: "Check file" }).click();
+  const importPart = page.getByRole("group", { name: "What to import" });
+  await expect(importPart.getByRole("checkbox", { name: /Audit history/ })).toBeVisible();
+  await expect(importPart.getByText(/already here/)).toBeVisible();
+  const axe = await new AxeBuilder({ page }).analyze();
+  expect(axe.violations).toEqual([]);
+  await importPart.getByRole("checkbox", { name: /^Settings/ }).uncheck();
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await expect(page.getByRole("dialog")).toContainText("Audit history");
+  await page.getByRole("dialog").getByRole("button", { name: "Import" }).click();
+  await expect(page.getByText(/Imported\. Dry-run is on/)).toBeVisible();
+  const audit = await (await page.request.get("/api/v1/audit")).json();
+  expect(audit.entries.some((e: { action: string }) => e.action === "config_imported")).toBe(true);
+  // Every import turns dry-run on; switch it back off for the tests after this one.
+  const off = await page.request.patch("/api/v1/settings", { data: { dry_run: false }, headers: { "X-CSRF-Token": await csrf(page) } });
+  expect(off.ok(), await off.text()).toBe(true);
 });

@@ -98,6 +98,16 @@ class SelfResolveTests(unittest.TestCase):
         self_resolve.recovered("reaction_post:3")
         self.assertEqual(self.open_alerts(), set())
 
+    def test_rules_still_match_lines_with_names(self):
+        """Log lines carry "id (name)" now (owner 2026-12-07); the rules must still read the id."""
+        logging.getLogger("woosarr.discord").warning(
+            "reaction post 3 (Movie Night [roles]) not published: bot lacks Add Reactions in #x")
+        self_resolve.recovered("reaction_post:3")
+        logging.getLogger("woosarr.requests").warning(
+            "request poll: request 211 (Dune: Part Two) skipped this round: Seerr answered HTTP 502")
+        self_resolve.recovered("seerr")
+        self.assertEqual(self.open_alerts(), set())
+
     def test_two_requests_at_once_resolve_the_same_alert(self):
         # Live in e2e: the dashboard asks for /errors and /status together; both resolved the same
         # alert and the second insert failed on the primary key (500).

@@ -21,11 +21,12 @@ from datetime import datetime, timedelta
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from woosarr.db.models import AdminUser, ApiKey, utcnow
 from woosarr.db.models import Session as DbSession
+from woosarr.db.session import try_write
 
 SESSION_COOKIE = "woosarr_session"
 CSRF_HEADER = "X-CSRF-Token"
@@ -162,7 +163,9 @@ def resolve_session(
         return None
     # Write at most once a minute to keep reads cheap.
     if now - row.last_seen_at > timedelta(minutes=1):
-        row.last_seen_at = now
+        # Best effort (db/session.py try_write): not worth failing or holding up a page for.
+        try_write(session, update(DbSession).where(DbSession.id_hash == row.id_hash).values(last_seen_at=now),
+                  "session last-seen time")
     return row, user
 
 
@@ -170,11 +173,12 @@ def end_session(session: Session, cookie_value: str) -> None:
     session.execute(delete(DbSession).where(DbSession.id_hash == sha256(cookie_value)))
 
 
-def end_all_sessions(session: Session, admin_user_id: int, keep_hash: str | None = None) -> None:
+def end_all_sessions(session: Session, admin_user_id: int, keep_hash: str | None = None) -> int:
+    """Signs the admin out everywhere (but keep_hash); returns how many sessions ended."""
     stmt = delete(DbSession).where(DbSession.admin_user_id == admin_user_id)
     if keep_hash:
         stmt = stmt.where(DbSession.id_hash != keep_hash)
-    session.execute(stmt)
+    return session.execute(stmt).rowcount or 0
 
 
 def prune_sessions(session: Session) -> int:
@@ -216,8 +220,9 @@ def resolve_api_key(session: Session, raw: str) -> tuple[ApiKey, AdminUser] | No
         return None
     now = utcnow()
     if row.last_used_at is None or now - row.last_used_at > timedelta(minutes=1):
-        row.last_used_at = now
+        try_write(session, update(ApiKey).where(ApiKey.id == row.id).values(last_used_at=now), "API key last-used time")
     return row, user
+
 
 
 # ---- Rate limiting ----------------------------------------------------------

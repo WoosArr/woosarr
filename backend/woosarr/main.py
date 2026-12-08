@@ -12,12 +12,14 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import exc as sa_exc
 
 from woosarr import __version__, build
 from woosarr.api import admins as admins_api
 from woosarr.api import api_keys as api_keys_api
 from woosarr.api import audit_api, requests_api
 from woosarr.api import auth as auth_api
+from woosarr.api import config_transfer as config_transfer_api
 from woosarr.api import dashboard as dashboard_api
 from woosarr.api import emoji as emoji_api
 from woosarr.api import integrations as integrations_api
@@ -36,6 +38,7 @@ from woosarr.core.config import Settings
 from woosarr.core.logs import configure_logging
 from woosarr.core.secret_store import SecretStore
 from woosarr.core.secrets import SecretBox, load_or_create_key
+from woosarr.db import busy as db_busy
 from woosarr.db.session import Database, make_engine, migrate
 from woosarr.plex_gateway import PlexGateway
 from woosarr.services import (
@@ -206,6 +209,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             headers={"X-Request-ID": rid},
         )
 
+    # A locked database or a full connection pool is a wait, not a bug: 503 and a retry hint, one
+    # warning a minute (db/busy.py). Registered per class, so uvicorn doesn't log it a second time.
+    async def database_error(request: Request, exc: Exception) -> JSONResponse:
+        why = db_busy.reason(exc)
+        if why is None:
+            return await unhandled(request, exc)
+        rid = getattr(request.state, "request_id", "-")
+        db_busy.refused(request.method, request.url.path, why, rid)
+        return JSONResponse(
+            {"error": "database_busy", "detail": "The database is busy; try again in a few seconds.", "request_id": rid},
+            status_code=503,
+            headers={"X-Request-ID": rid, "Retry-After": "5"},
+        )
+
+    app.add_exception_handler(sa_exc.OperationalError, database_error)
+    app.add_exception_handler(sa_exc.TimeoutError, database_error)
+
     # Unversioned alias kept for the container healthcheck and uptime monitors.
     app.add_api_route("/api/health", _health, methods=["GET"], tags=["health"])
 
@@ -223,7 +243,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     v1.add_api_route("/health", _health, methods=["GET"], tags=["health"])
     for module in (auth_api, setup_api, admins_api, api_keys_api, logs_api, status_api, users_api,
                    roles_api, libraries_api, audit_api, integrations_api, reaction_posts_api, requests_api, dashboard_api,
-                   emoji_api):
+                   emoji_api, config_transfer_api):
         v1.include_router(module.router)
     v1.include_router(oidc_api.public)
     v1.include_router(oidc_api.admin)

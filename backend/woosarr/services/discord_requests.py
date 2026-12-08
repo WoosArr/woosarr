@@ -18,6 +18,7 @@ import discord
 from discord import app_commands
 
 from woosarr.core import app_settings
+from woosarr.core import names as log_names
 from woosarr.services import audit, media_links
 from woosarr.services.discord_text import link_text, safe
 from woosarr.services.discord_timing import acknowledge
@@ -429,7 +430,7 @@ class RequestCommands:
             log.warning("public request post in #%s failed: %s", channel.name, exc)
             return None
         await asyncio.to_thread(self.requests.set_post, row_id, str(channel.id), str(msg.id))
-        log.info("request %s posted in #%s (message %s)", row_id, channel.name, msg.id)
+        log.info("request %s (%s) posted in #%s (message %s)", row_id, log_names.plain(item.title), channel.name, msg.id)
         return str(channel.id)
 
     async def send_notice(self, notice: Notice) -> bool:
@@ -456,14 +457,17 @@ class RequestCommands:
                     log.warning("request notice in #%s failed (%s); sending a DM", channel.name, exc)
         return await self.send_dm(notice.discord_user_id, notice.text)
 
-    async def send_dm(self, discord_user_id: str, text: str, what: str = "request notice") -> bool:
+    async def send_dm(self, discord_user_id: str, text: str, what: str = "request notice", view: Any = None) -> bool:
         client = getattr(self, "_client", None)
         if client is None or not client.is_ready():
             log.info("%s for %s not sent: bot not connected", what, discord_user_id)
             return False
         try:
             user = client.get_user(int(discord_user_id)) or await client.fetch_user(int(discord_user_id))
-            await user.send(text, allowed_mentions=discord.AllowedMentions.none())
+            if view is not None:
+                await user.send(text, view=view, allowed_mentions=discord.AllowedMentions.none())
+            else:
+                await user.send(text, allowed_mentions=discord.AllowedMentions.none())
         except discord.Forbidden:
             log.info("%s for %s not sent: member doesn't accept DMs from the bot", what, discord_user_id)
             return False

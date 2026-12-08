@@ -22,6 +22,7 @@ from discord import app_commands
 from sqlalchemy import delete, select
 
 from woosarr.core import app_settings, kv
+from woosarr.core import names as log_names
 from woosarr.core import secret_store as names
 from woosarr.db.models import DiscordLink, Reaction, ReactionPost, utcnow
 from woosarr.db.session import Database
@@ -31,12 +32,14 @@ from woosarr.services import (
     discord_requests,
     invite_welcome,
     invites,
+    link_help,
     link_service,
     reaction_text,
     self_resolve,
 )
 from woosarr.services import discord_cache as cache
 from woosarr.services import discord_features as features
+from woosarr.services import link_help_text as help_texts
 from woosarr.services.discord_text import safe
 from woosarr.services.discord_timing import DiscordTiming, acknowledge
 from woosarr.services.tvdb_pages import TvdbPages
@@ -236,6 +239,8 @@ class WooSarrBot(discord.Client):
             await interaction.followup.send(help_text(self.request_name), ephemeral=True)
 
     async def setup_hook(self) -> None:
+        # Link / invite buttons under reaction posts and in DMs keep working after a restart.
+        self.add_view(_HelpView(self.service))
         await self.sync_commands(force=True)
 
     async def sync_commands(self, force: bool = False) -> None:
@@ -252,7 +257,13 @@ class WooSarrBot(discord.Client):
             before, self.request_name = self.request_name, want
             await self.tree.sync(guild=guild)
             names = ["link", "unlink", "invite", "help"] + ([want] if want else [])
-            log.info("discord commands registered in guild %s: %s%s", self.guild_id,
+            # At startup this runs before the server is cached (and before the log's name map has
+            # it), so the name comes from the stored setup when Discord hasn't sent it yet.
+            cached = self.get_guild(self.guild_id)
+            guild_name = cached.name if cached else await self.service.run_db(
+                lambda s: (kv.get(s, K_GUILD) or {}).get("name"))
+            log.info("discord commands registered in guild %s%s: %s%s", self.guild_id,
+                     f" ({log_names.plain(guild_name)})" if guild_name else "",
                      ", ".join(f"/{n}" for n in names),
                      f" (request command was /{before})" if before and before != want else "")
 
@@ -402,6 +413,52 @@ class _LinkView(discord.ui.View):
     @discord.ui.button(label="Sign in with Plex (verified)", style=discord.ButtonStyle.primary)
     async def by_oauth(self, interaction: discord.Interaction, _button: discord.ui.Button) -> None:
         await self.service.start_oauth_link(interaction)
+
+
+class _InviteModal(discord.ui.Modal, title="Get a Plex invite"):
+    email = discord.ui.TextInput(label="Plex email or username", max_length=255)
+
+    def __init__(self, service: DiscordService) -> None:
+        super().__init__(timeout=300)
+        self.service = service
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        if not await acknowledge(interaction, "the Plex invite form", self.service.timing):
+            return
+        member = self.service.guild_member(interaction.user)
+        await self.service.send_invite(interaction, member, member, str(self.email.value))
+
+
+class _HelpView(discord.ui.View):
+    """Link and invite buttons, each on its own row: under reaction posts (when the post has them)
+    and in the DM to unlinked members who react (link_help.py). Persistent: fixed custom ids and no
+    timeout, registered once at startup, so buttons on old messages keep working."""
+
+    def __init__(self, service: DiscordService, link: bool = True, invite: bool = True,
+                 st: app_settings.AppSettings | None = None) -> None:
+        super().__init__(timeout=None)
+        self.service = service
+        if st is not None:  # labels and colours from Settings → Linking (clicks only need the custom ids)
+            self.link.label, self.link.style = st.link_button_label, discord.ButtonStyle[st.link_button_style]
+            self.invite.label, self.invite.style = st.invite_button_label, discord.ButtonStyle[st.invite_button_style]
+        order = [self.link, self.invite]
+        if st is not None and st.button_order == "invite_first":
+            order.reverse()
+        self.clear_items()
+        shown = [b for b in order if (link if b is self.link else invite)]
+        for row, button in enumerate(shown):  # each button on its own row, in the chosen order
+            button.row = row
+            self.add_item(button)
+
+    @discord.ui.button(label=help_texts.DEFAULT_LINK_LABEL, style=discord.ButtonStyle.primary, row=0,
+                       custom_id="woosarr:help:link")
+    async def link(self, interaction: discord.Interaction, _button: discord.ui.Button) -> None:
+        await self.service.handle_help_link(interaction)
+
+    @discord.ui.button(label=help_texts.DEFAULT_INVITE_LABEL, style=discord.ButtonStyle.success, row=1,
+                       custom_id="woosarr:help:invite")
+    async def invite(self, interaction: discord.Interaction, _button: discord.ui.Button) -> None:
+        await self.service.handle_help_invite(interaction)
 
 
 def reaction_channel_missing(channel: Any, guild: Any, emojis: list[str]) -> list[str]:
@@ -644,7 +701,7 @@ class _GuildFeatures:
         try:
             emoji = await emoji.edit(name=name, reason=reason[:500])
         except discord.HTTPException as exc:
-            log.warning("discord: emoji rename refused id=%s status=%s code=%s", emoji_id, exc.status, exc.code)
+            log.warning("discord: emoji rename refused %s (id=%s) status=%s code=%s", old, emoji_id, exc.status, exc.code)
             raise DiscordConfigError(f"Discord refused the rename: {exc.text or exc.status}") from None
         log.info("discord: emoji renamed id=%s %s -> %s", emoji_id, old, emoji.name)
         return _emoji_dict(emoji), old
@@ -656,7 +713,8 @@ class _GuildFeatures:
         try:
             await emoji.delete(reason=reason[:500])
         except discord.HTTPException as exc:
-            log.warning("discord: emoji delete refused id=%s status=%s code=%s", emoji_id, exc.status, exc.code)
+            log.warning("discord: emoji delete refused %s (id=%s) status=%s code=%s", gone["name"], emoji_id, exc.status,
+                        exc.code)
             raise DiscordConfigError(f"Discord refused to delete the emoji: {exc.text or exc.status}") from None
         log.info("discord: emoji deleted id=%s name=%s", emoji_id, gone["name"])
         return gone
@@ -682,10 +740,12 @@ class _GuildFeatures:
             post = s.get(ReactionPost, post_id)
             if post is None:
                 raise DiscordConfigError("reaction post not found")
-            return {"channel_id": post.channel_id, "message_id": post.message_id,
+            st = app_settings.load(s)
+            return {"settings": st, "channel_id": post.channel_id, "message_id": post.message_id,
                     "content": reaction_text.render_post(s, post),
                     "pin": post.pin, "options": list(post.options or []), "title": post.title,
-                    "clear": post.clear_old_reactions}
+                    "clear": post.clear_old_reactions, "link": post.link_button, "invite": post.invite_button,
+                    "buttons": link_help.buttons_key(post, st), "buttons_before": post.buttons_posted}
 
         post = await self.run_db(load)
         if not post["options"]:
@@ -705,7 +765,7 @@ class _GuildFeatures:
         emojis = [normalize_emoji(o["emoji"]) for o in post["options"]]
         missing = reaction_channel_missing(channel, guild, emojis)
         if missing:
-            log.warning("reaction post %s not published: bot lacks %s in #%s", post_id, ", ".join(missing),
+            log.warning("reaction post %s not published: bot lacks %s in #%s", log_names.post(post_id), ", ".join(missing),
                         channel.name)
             raise DiscordConfigError(f"The bot is missing {', '.join(missing)} in #{channel.name}. Allow it in the "
                                      "channel's permissions (Edit Channel → Permissions → the bot's role), then try "
@@ -713,15 +773,24 @@ class _GuildFeatures:
         message = None
         pinned = False
         notes: list[str] = []
+        # Link / invite buttons under the post. view=None takes them off when they were turned off;
+        # posts that never had buttons are sent and edited without touching them.
+        buttons: dict[str, Any] = {}
+        if post["buttons"]:
+            buttons["view"] = _HelpView(self, link=post["link"], invite=post["invite"], st=post["settings"])
+        elif post["buttons_before"]:
+            buttons["view"] = None
         try:
             if post["message_id"] and str(channel.id) == post["channel_id"]:
                 try:
                     message = await channel.fetch_message(int(post["message_id"]))
-                    await message.edit(content=post["content"], allowed_mentions=discord.AllowedMentions.none())
+                    await message.edit(content=post["content"], allowed_mentions=discord.AllowedMentions.none(),
+                                       **buttons)
                 except discord.NotFound:
                     message = None
             if message is None:
-                message = await channel.send(post["content"], allowed_mentions=discord.AllowedMentions.none())
+                message = await channel.send(post["content"], allowed_mentions=discord.AllowedMentions.none(),
+                                             **{k: v for k, v in buttons.items() if v is not None})
             present = {str(r.emoji) for r in message.reactions if r.me}
             for emoji in emojis:
                 if emoji not in present:
@@ -741,23 +810,25 @@ class _GuildFeatures:
                         await message.pin(reason="WooSarr reaction post")
                     pinned = True
                 else:
-                    log.warning("reaction post %s not pinned: %s", post_id, why)
+                    log.warning("reaction post %s not pinned: %s", log_names.post(post_id), why)
         except discord.Forbidden as exc:
-            log.warning("reaction post %s: Discord refused (%s) in #%s", post_id, exc.text or exc, channel.name)
+            log.warning("reaction post %s: Discord refused (%s) in #%s", log_names.post(post_id), exc.text or exc, channel.name)
             raise DiscordConfigError(f"Discord refused: {exc.text or 'missing permissions'} in #{channel.name}. Check "
                                      "the bot's permissions in that channel (View Channel, Send Messages, Add "
                                      "Reactions, Read Message History, and Use External Emojis for other servers' "
                                      "emoji).") from None
         except discord.HTTPException as exc:
-            log.warning("reaction post %s: Discord error %s in #%s: %s", post_id, exc.status, channel.name, exc.text)
+            log.warning("reaction post %s: Discord error %s in #%s: %s", log_names.post(post_id), exc.status, channel.name, exc.text)
             raise DiscordConfigError(f"Discord answered {exc.status}: {exc.text or 'error'}. Try again.") from None
 
         def save(s):
             row = s.get(ReactionPost, post_id)
             row.channel_id, row.message_id, row.published_at = str(channel.id), str(message.id), utcnow()
             row.rendered_content = post["content"]
+            row.buttons_posted = post["buttons"]
             audit.record(s, "system", "reaction_post_published", "reaction_post", str(post_id),
-                         channel=channel.name, message_id=str(message.id), pinned=pinned)
+                         channel=channel.name, message_id=str(message.id), pinned=pinned,
+                         buttons=post["buttons"] or "none")
 
         await self.run_db(save)
 
@@ -766,7 +837,7 @@ class _GuildFeatures:
             before = self._reaction_roles(s, with_retired=True)[1]
             row = s.get(ReactionPost, post_id)
             if row.retired_options:
-                log.info("reaction post %s: emoji retired: %s", post_id,
+                log.info("reaction post %s: emoji retired: %s", log_names.post(post_id),
                          " ".join(str(r.get("emoji")) for r in row.retired_options))
             row.retired_options, row.clear_old_reactions = [], False
             return before
@@ -793,7 +864,7 @@ class _GuildFeatures:
                     cleared.append(emoji)
                     continue
                 except discord.HTTPException as exc:
-                    log.warning("reaction post %s: couldn't clear %s reactions: %s %s", post_id, emoji, exc.status,
+                    log.warning("reaction post %s: couldn't clear %s reactions: %s %s", log_names.post(post_id), emoji, exc.status,
                                 exc.text)
                     clear_ok, why = False, f"Discord refused ({exc.status})"
             if reaction.me:
@@ -801,14 +872,14 @@ class _GuildFeatures:
                     await message.remove_reaction(reaction.emoji, guild.me)
                     removed_own.append(emoji)
                 except discord.HTTPException as exc:
-                    log.warning("reaction post %s: couldn't take the bot's %s reaction off: %s %s", post_id, emoji,
+                    log.warning("reaction post %s: couldn't take the bot's %s reaction off: %s %s", log_names.post(post_id), emoji,
                                 exc.status, exc.text)
         if clear and not clear_ok and any(normalize_emoji(str(r.emoji)) not in counted for r in message.reactions):
-            log.warning("reaction post %s: old reactions not cleared: %s", post_id, why)
+            log.warning("reaction post %s: old reactions not cleared: %s", log_names.post(post_id), why)
             notes.append(f"Old reactions weren't removed ({why}); they stay on the message but no longer give "
                          "roles.")
         if removed_own or cleared:
-            log.info("reaction post %s: bot reactions removed=%s, all reactions cleared=%s", post_id,
+            log.info("reaction post %s: bot reactions removed=%s, all reactions cleared=%s", log_names.post(post_id),
                      " ".join(removed_own) or "-", " ".join(cleared) or "-")
         return notes
 
@@ -884,12 +955,16 @@ class _GuildFeatures:
             roles = options.get((message_id, emoji), set()) if post.enabled else set()
             audit.record(s, f"discord:{discord_user_id}", "reaction_added" if added else "reaction_removed",
                          "reaction_post", str(post.id), emoji=emoji, role_ids=sorted(roles))
-            return roles, wanted.get(discord_user_id, set())
+            # Unlinked member reacting for a role: DM them how to link or get an invite (setting).
+            help_dm = bool(added and roles) and link_help.claim_dm(s, discord_user_id)
+            return roles, wanted.get(discord_user_id, set()), help_dm
 
         result = await self.run_db(work)
         if not result:
             return
-        roles, still_wanted = result
+        roles, still_wanted, help_dm = result
+        if help_dm:
+            await self._send_link_help(discord_user_id, roles, post_message=message_id)
         if not roles:
             return
         ok, why = features.available(await self.features_now(), "reaction_posts")
@@ -922,12 +997,12 @@ class _GuildFeatures:
         for post_id, channel_id, message_id, emojis in posts:
             channel = guild.get_channel(int(channel_id)) if channel_id else None
             if not isinstance(channel, discord.TextChannel):
-                log.warning("reaction post %s: channel %s not found", post_id, channel_id)
+                log.warning("reaction post %s: channel %s not found", log_names.post(post_id), channel_id)
                 continue
             try:
                 msg = await channel.fetch_message(int(message_id))
             except (discord.NotFound, discord.Forbidden) as exc:
-                log.warning("reaction post %s: message %s unavailable (%s)", post_id, message_id, exc)
+                log.warning("reaction post %s: message %s unavailable (%s)", log_names.post(post_id), message_id, exc)
                 continue
             wanted = set(emojis)
             rows: set[tuple[str, str]] = set()
@@ -952,10 +1027,10 @@ class _GuildFeatures:
                     dropped = [e for o in post.options or [] for e in o.get("former") or []
                                if normalize_emoji(e) not in used]
                     post.options = [{k: v for k, v in o.items() if k != "former" or v} for o in options]
-                    log.info("reaction post %s: old emoji no longer used, dropped: %s", post_id, " ".join(dropped))
+                    log.info("reaction post %s: old emoji no longer used, dropped: %s", log_names.post(post_id), " ".join(dropped))
 
             await self.run_db(replace)
-            log.info("reaction post %s: %s reactions read", post_id, len(rows))
+            log.info("reaction post %s: %s reactions read", log_names.post(post_id), len(rows))
         after = await self.run_db(lambda s: self._reaction_roles(s)[1])
         if not features.available(await self.features_now(), "reaction_posts")[0]:
             return
@@ -990,33 +1065,48 @@ class _GuildFeatures:
                 return edited
 
             def due(s):
+                st = app_settings.load(s)
                 out = []
                 for p in s.scalars(select(ReactionPost).where(ReactionPost.message_id.is_not(None))):
                     text = reaction_text.render_post(s, p)
-                    if text != p.rendered_content and len(text) <= reaction_text.MAX_MESSAGE:
-                        out.append((p.id, p.channel_id, p.message_id, text))
+                    if len(text) > reaction_text.MAX_MESSAGE:
+                        continue
+                    # Buttons: only once posted with them (turning them on or off waits for Save & update),
+                    # but a new label or colour (Settings → Linking) is applied here.
+                    key = link_help.buttons_key(p, st)
+                    relabel = bool(p.buttons_posted) and bool(key) and key != p.buttons_posted
+                    if text != p.rendered_content or relabel:
+                        out.append((p.id, p.channel_id, p.message_id, text,
+                                    (key, p.link_button, p.invite_button, st) if relabel else None))
                 return out
 
-            for post_id, channel_id, message_id, text in await self.run_db(due):
+            for post_id, channel_id, message_id, text, relabel in await self.run_db(due):
                 channel = guild.get_channel(int(channel_id)) if channel_id else None
                 if not isinstance(channel, discord.TextChannel):
                     continue
+                extra: dict[str, Any] = {}
+                if relabel:
+                    _key, link, invite, st = relabel
+                    extra["view"] = _HelpView(self, link=link, invite=invite, st=st)
                 try:
                     msg = await channel.fetch_message(int(message_id))
-                    await msg.edit(content=text, allowed_mentions=discord.AllowedMentions.none())
+                    await msg.edit(content=text, allowed_mentions=discord.AllowedMentions.none(), **extra)
                 except (discord.NotFound, discord.Forbidden, discord.HTTPException) as exc:
-                    log.warning("reaction post %s not updated: %s", post_id, exc)
+                    log.warning("reaction post %s not updated: %s", log_names.post(post_id), exc)
                     continue
 
-                def save(s, post_id=post_id, text=text):
+                def save(s, post_id=post_id, text=text, relabel=relabel):
                     row = s.get(ReactionPost, post_id)
                     if row is not None:
                         row.rendered_content = text
-                        audit.record(s, "system", "reaction_post_updated_text", "reaction_post", str(post_id))
+                        if relabel:
+                            row.buttons_posted = relabel[0]
+                        audit.record(s, "system", "reaction_post_updated_text", "reaction_post", str(post_id),
+                                     **({"buttons": relabel[0]} if relabel else {}))
 
                 await self.run_db(save)
                 edited += 1
-                log.info("reaction post %s text updated in Discord", post_id)
+                log.info("reaction post %s %s updated in Discord", log_names.post(post_id), "text and buttons" if relabel else "text")
             if not self._post_again:
                 return edited
 
@@ -1136,7 +1226,8 @@ class _GuildFeatures:
             for item in await self.run_db(invite_welcome.due, server):
                 if not st.invite_welcome:
                     await self.run_db(invite_welcome.mark, item.invite_id)
-                    log.info("invite %s: welcome message is turned off", item.invite_id)
+                    log.info("invite %s for discord %s: welcome message is turned off", item.invite_id,
+                             item.discord_user_id)
                     continue
                 features = invite_welcome.needs_verified(st, bool(client.request_name))
                 text = invite_welcome.compose(st, item.values, verified=item.verified,
@@ -1366,6 +1457,85 @@ class DiscordService(_GuildFeatures, discord_requests.RequestCommands):
         await self.stop()
         await self.start()
 
+    # ---- link help: DM and buttons (link_help.py) ---------------------------------
+
+    def guild_member(self, user: Any) -> Any:
+        """The server member for a user (button clicks in DMs come with a plain user: no roles)."""
+        if isinstance(user, discord.Member):
+            return user
+        try:
+            return self._guild().get_member(int(user.id)) or user
+        except DiscordConfigError:
+            return user
+
+    async def _send_link_help(self, discord_user_id: str, role_ids: set[str], post_message: str) -> None:
+        """The DM to an unlinked member who just reacted for a role, with the link button, and the
+        invite button when they may invite themselves."""
+        try:
+            guild = self._guild()
+        except DiscordConfigError:
+            return
+        member = guild.get_member(int(discord_user_id))
+        if member is not None and getattr(member, "bot", False):
+            return  # other bots' reactions still count, but nobody reads their DMs
+        roles = [guild.get_role(int(r)) for r in sorted(role_ids)]
+        names = [r.name for r in roles if r is not None]
+        st = await self.run_db(app_settings.load)
+        can_invite = (member is not None and discord_requests.is_admin(member, st.admin_role_ids)) or \
+            await self.run_db(link_help.may_invite_self, discord_user_id)
+        text = link_help.dm_text(st, guild.name, names, can_invite)
+        ok = await self.send_dm(discord_user_id, text, what=f"link help after a reaction on {post_message}",
+                                view=_HelpView(self, link=True, invite=can_invite, st=st))
+        await self.run_db(lambda s: audit.record(s, "system", "link_help_dm", "discord_user", discord_user_id,
+                                                 sent=ok, invite_offered=can_invite, roles=sorted(role_ids)))
+
+    async def handle_help_link(self, interaction: discord.Interaction) -> None:
+        """The *Link my Plex account* button: the same choices as `/link`, privately."""
+        if not await acknowledge(interaction, "the Link my Plex account button", self.timing):
+            return
+        log.info("link button pressed by discord %s (%s)", interaction.user.id,
+                 "DM" if interaction.guild is None else "reaction post")
+        if await self.run_db(link_help.is_linked, str(interaction.user.id)):
+            await interaction.followup.send(link_help.already_linked(), ephemeral=True)
+            return
+        await self._offer_link(interaction)
+
+    async def handle_help_invite(self, interaction: discord.Interaction) -> None:
+        """The *Get a Plex invite* button: the email form for members who may invite themselves
+        (the same rules as `/invite`), otherwise a private note. The form has to be the first
+        answer, so this only reads the DB before answering (no "thinking…")."""
+        member = self.guild_member(interaction.user)
+        uid = str(interaction.user.id)
+
+        def check(s) -> tuple[bool, bool, app_settings.AppSettings, bool]:
+            if isinstance(member, discord.Member):  # roles they just reacted for may not be cached yet
+                cache.member_changed(s, _member(member))
+            return (link_help.is_linked(s, uid), link_help.may_invite_self(s, uid), app_settings.load(s),
+                    bool(invites.libraries_for_member(s, uid)))
+
+        linked, allowed, st, has_libraries = await self.run_db(check)
+        admin = discord_requests.is_admin(member, st.admin_role_ids)
+        where = "DM" if interaction.guild is None else "reaction post"
+        try:
+            if linked:
+                log.info("invite button pressed by discord %s (%s): already linked", uid, where)
+                await interaction.response.send_message(link_help.already_linked(), ephemeral=True)
+            elif (allowed or admin) and not has_libraries:
+                # Pick libraries first: an invite needs at least one (Billhedrick, live 2026-11-16).
+                log.info("invite button pressed by discord %s (%s): no roles that give libraries yet", uid, where)
+                await interaction.response.send_message(link_help.choose_libraries_first(st, in_dm=interaction.guild is None),
+                                                        ephemeral=True)
+            elif allowed or admin:
+                log.info("invite button pressed by discord %s (%s): invite form shown", uid, where)
+                await interaction.response.send_modal(_InviteModal(self))
+            else:
+                log.info("invite button pressed by discord %s (%s): roles don't allow self-invites", uid, where)
+                await interaction.response.send_message(link_help.not_allowed_to_invite(st), ephemeral=True)
+        except discord.NotFound as exc:
+            if exc.code != 10062:
+                raise
+            log.warning("invite button from discord %s answered too late (Discord allows 3 s)", uid)
+
     # ---- /unlink ---------------------------------------------------------------
 
     async def handle_unlink_command(self, interaction: discord.Interaction) -> None:
@@ -1437,6 +1607,10 @@ class DiscordService(_GuildFeatures, discord_requests.RequestCommands):
         target = member or actor
         if not await acknowledge(interaction, "/invite", self.timing):
             return
+        await self.send_invite(interaction, actor, target, email)
+
+    async def send_invite(self, interaction: discord.Interaction, actor: Any, target: Any, email: str) -> None:
+        """Send a Plex invite (`/invite`, or the invite button's form) and answer privately."""
         is_admin = await self.member_is_admin(actor)
         gateway = self._sync._gateway() if self._sync is not None else None
 
@@ -1459,11 +1633,16 @@ class DiscordService(_GuildFeatures, discord_requests.RequestCommands):
         if member is not None or plex_user:
             await self._admin_link(interaction, member, plex_user)
             return
+        await self._offer_link(interaction)
+
+    async def _offer_link(self, interaction: discord.Interaction) -> None:
+        """`/link` for yourself (and the link button): Sign in with Plex, and the username form for
+        members allowed to use it. The interaction is already acknowledged."""
         wait = await self.run_db(link_service.cooldown_remaining, str(interaction.user.id))
         if wait:
             await interaction.followup.send(f"Please wait {wait} s before trying to link again.", ephemeral=True)
             return
-        member = interaction.user
+        member = self.guild_member(interaction.user)
 
         def allowed() -> bool:
             with self._db.session() as s:
@@ -1519,7 +1698,8 @@ class DiscordService(_GuildFeatures, discord_requests.RequestCommands):
 
         plex_id, message = await asyncio.to_thread(work)
         if plex_id is not None:
-            log.info("discord %s linked by admin discord %s to plex user %s", target.id, actor.id, plex_id)
+            log.info("discord %s linked by admin discord %s to Plex user %s", target.id, actor.id,
+                     log_names.plex_user(plex_id))
             self.trigger([plex_id], f"linked by discord admin {actor.id}")
         await interaction.followup.send(message, ephemeral=True)
 

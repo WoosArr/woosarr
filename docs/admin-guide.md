@@ -65,7 +65,7 @@ The **Custom Emoji** page searches emoji.gg, OpenMoji and slackmojis and adds em
 
 ### Removing access by hand
 
-Users page → select users → **Remove libraries**. Each library shows what the selected users have now (from the last sync): ✓ all have it, – some do, empty: nobody (disabled). Untick a library to remove it from everyone who has it; the dialog previews who loses what before you confirm, **Reset** clears your changes, and after removing, **Undo** gives everything back (including deleted manual grants; audited as `access_restored_admin`). It removes those libraries from the users in Plex now, together with any manual grants for them (dry-run respected, audited as `access_removed_admin`). For a linked user, libraries their Discord roles grant are kept and listed, because the next sync would add them back: remove the role in Discord or change the role mapping instead. For unlinked users WooSarr doesn't manage access, so nothing re-adds a removed library.
+Users page → select users → **Remove libraries**. Each library shows what the selected users have now (from the last sync): ✓ all have it, – some do, empty: nobody (disabled). Untick a library to remove it from everyone who has it; the dialog previews who loses what before you confirm, and **Reset** clears your changes. Removing works like adding: the window closes at once and the sync takes the libraries away in Plex in the background, together with any manual grants for them, even libraries shared directly in Plex (audited as `access_removal_requested`, then `access_changed` with the reason "removed by an admin"). Until then the library shows **pending removal** in the user's row (**removal failed**, with the reason on hover, if Plex refused; the next sync tries again). In dry-run it stays pending and nothing changes in Plex until you go live. **Cancel removal** next to the badge keeps the library (audited as `access_removal_cancelled`); adding the same library with **Add libraries** cancels it too. To undo a removal that's done, add the library back with **Add libraries**. For a linked user, libraries their Discord roles grant are kept (the message after removing says so), because the next sync would add them back: remove the role in Discord or change the role mapping instead. For unlinked users WooSarr doesn't manage access, so nothing re-adds a removed library.
 
 ### Members who leave the Discord server
 
@@ -161,9 +161,9 @@ New installs start in **dry-run**: WooSarr computes, logs and audits every chang
 
 ## Versions and updates
 
-The dashboard shows the build under its title (and the sidebar at the bottom): `1.2.0` for a release, `1.3.0-dev.14 · develop · ba15809 · 25 Oct 2026` for a `develop` build. The `-dev.14` counts the commits since the last release, so a higher number is a newer build; the version is the next release's (it may end up being a different number). The same is in `/api/health` and the first log line after a start.
+The dashboard shows the build under its title (and the sidebar at the bottom): `1.2.0` for a release, `1.2.1-dev.14 · develop · ba15809 · 25 Oct 2026` for a `develop` build. The `-dev.14` counts the commits since the last release, so a higher number is a newer build; the version is the last release's plus one patch (after 1.2.0 that's 1.2.1). If the next release turns out to be a minor or major one (1.3.0), the release has that number. The same is in `/api/health` and the first log line after a start.
 
-At startup and every 6 hours WooSarr asks GitHub whether a newer build of *its own channel* exists: a release compares with the newest release (*1.3.0 is available*), a `develop` build with the newest `develop` image (*Newer develop build 1.3.0-dev.16: 2 commits ahead*, linking to the changes); a release never reports `develop` builds. It's anonymous: one request to GitHub's API per check, two when there's a newer build (GitHub allows 60 an hour per address; every 5 minutes uses at most 24). A `develop` build finds the newest image from the last successful *Docker publish* run on `develop`, not from the image registry, so checks don't count as image downloads on the package page. *Settings → General*: turn it off (*Check GitHub for newer versions*) or choose how often (*Check for updates every*: 6 hours by default, or 3 h, 1 h, 30, 15 or 5 minutes; a change applies within a minute).
+At startup and every 6 hours WooSarr asks GitHub whether a newer build of *its own channel* exists: a release compares with the newest release (*1.2.1 is available*), a `develop` build with the newest `develop` image (*Newer develop build 1.2.1-dev.16: 2 commits ahead*, linking to the changes); a release never reports `develop` builds. It's anonymous: one request to GitHub's API per check, two when there's a newer build (GitHub allows 60 an hour per address; every 5 minutes uses at most 24). A `develop` build finds the newest image from the last successful *Docker publish* run on `develop`, not from the image registry, so checks don't count as image downloads on the package page. *Settings → General*: turn it off (*Check GitHub for newer versions*) or choose how often (*Check for updates every*: 6 hours by default, or 3 h, 1 h, 30, 15 or 5 minutes; a change applies within a minute).
 
 ## Troubleshooting
 
@@ -194,6 +194,41 @@ At startup and every 6 hours WooSarr asks GitHub whether a newer build of *its o
   python -m woosarr.admin unlock admin
   ```
 
+  Both show on *Logs → Audit trail* with actor **Console (container)**. A reset records whether the password was generated, whether the account was locked or disabled, whether it used single sign-on before, and how many sessions were signed out (never the password).
+
+## Export and import a configuration (P15)
+
+*Settings → Export / Import* moves as much or as little of a setup as you want between WooSarr servers.
+
+**Export** downloads a JSON file. Tick the parts you want: settings, libraries and role mappings, manual grants, reaction posts, single sign-on, member links, admin accounts, request history, audit history. The file goes straight to your browser; nothing is kept on the server.
+
+- **Tokens and secrets** (Plex and Discord tokens, Seerr key, single sign-on client secrets, admin passwords) are only included if you switch on *Include tokens and secrets*, encrypted with a passphrase you choose (at least 12 characters). Keep the passphrase: it isn't stored anywhere.
+
+**Import** reads a file made with Export:
+
+1. Choose the file (and type the passphrase if you want its tokens and secrets), then *Check file*. Nothing is written yet: you see where the file came from, what each part would change, and warnings.
+2. Untick what you don't want, then *Import* and confirm. The chosen parts are written in one step.
+3. **Dry-run is on afterwards.** Look at the planned changes on the Dashboard, then turn dry-run off under *Settings → General*.
+
+**Moving to a new server:** on the new server's first-run screen, open *Moving from another WooSarr server? Restore from an export*, choose the file, and create the admin as usual (the setup code is still needed). WooSarr then opens *Settings → Export / Import* with the file already checked, so you can review it and import.
+
+How an import fits the file to this server:
+
+- **Libraries**: the same Plex server (or Plex not connected yet) matches by id; another Plex server matches by title and type. Libraries that don't match are left out, with their role mappings and grants.
+- **Roles**: the same Discord server matches by id; another server matches by role name.
+- **Reaction posts** keep their Discord message only with the same Discord server and bot; otherwise they come in unpublished. Publish them on the Reactions page.
+- Role mappings, manual grants, member links and reaction posts **replace** this server's. Admin accounts are added or updated, never removed. Requests are matched by Seerr id. Audit entries are added; ones already here are skipped.
+- **Tokens**: on a fresh server, importing them also tells WooSarr which Plex server and Discord server to connect to; it connects right away.
+- After a move, check *Settings → Public URL* and update the redirect URIs in the Discord Developer Portal and your single sign-on provider if the address changed.
+
+Every export and import is on *Logs → Audit trail*.
+
+**From a script or the host:**
+
+- `POST /api/v1/config/export` and `POST /api/v1/config/import/preview` / `POST /api/v1/config/import` (`{"file": …, "passphrase": …, "parts": […]}`) with an **admin** API key. Read-only keys can't export or import.
+- `docker exec -i woosarr python -m woosarr.admin export > woosarr-config.json` (`--parts settings,libraries`, `--secrets`). It prints the file, so redirect it to a file on your computer; nothing is saved in the container. The console can't hide a passphrase as you type it there, so the web UI is the better place for secrets.
+- `docker exec -i woosarr python -m woosarr.admin import - --yes < woosarr-config.json` (`--parts`, `--secrets`). Restart the container afterwards so the running app picks it up.
+
 ## Backup and restore (P12-03)
 
 Everything WooSarr needs is in `/config` (`/mnt/user/appdata/woosarr` on Unraid):
@@ -207,6 +242,7 @@ Everything WooSarr needs is in `/config` (`/mnt/user/appdata/woosarr` on Unraid)
 - Stop the container (or use the Unraid *Appdata Backup* plugin, which stops it) so the SQLite files are consistent.
 - **Restore**: put the files back in `/config` and start the container. The schema migrates forward automatically.
 - **Lost `master.key`**: settings, mappings and links are fine, but the stored Plex and Discord tokens can't be decrypted. Delete them by re-running the Plex and Discord setup, which stores new tokens.
+- **Moving to another server** (or keeping a copy of the setup off the host): *Settings → Export / Import* makes a file that any WooSarr server can import, without copying `/config` ([Export and import a configuration](#export-and-import-a-configuration-p15)).
 - **Keep the key elsewhere**: set `WOOSARR_MASTER_KEY_FILE=/run/secrets/woosarr_key` (Docker secret) or `WOOSARR_MASTER_KEY` so a DB backup alone can't reveal tokens.
 
 ## Settings
@@ -233,6 +269,7 @@ Changes take effect when you **Save**; settings that change access show an impac
 | Admin roles | none (owner, Manage Server, Administrator) | Roles whose members count as admins in Discord (`/link` and `/invite` for others, requests without a request role). Once roles are chosen, only they (and the server owner) count. |
 | Who may link by typing a Plex username | anyone | Or only members with chosen roles; everyone else only sees *Sign in with Plex*. |
 | Plex Invites | nobody (admins only) | Roles whose members may `/invite` themselves, or anyone in the server. |
+| Unlinked members who react | off | DM members without a linked Plex account when they react to a reaction post: how to link, and an invite button if they may invite themselves; at most once a week each. The DM's four parts, and both buttons' labels, colours and order (also used under reaction posts), are editable with a preview ([Discord notes](discord-notes.md#dm-to-unlinked-members-who-react)). |
 | Shared Plex accounts (families) | Admins only | Or *Admins, or members who sign in with that Plex account* ([Shared Plex accounts](#shared-plex-accounts-families)). |
 | `/link` cooldown (seconds) | 300 | Wait between a member's link attempts; 0 = none. |
 | When a linked member leaves the Discord server | Remove role-granted libraries | Or *Leave their access as it is*. |
@@ -244,7 +281,9 @@ Changes take effect when you **Save**; settings that change access show an impac
 
 **Appearance** (per browser): theme (match system, light, dark), colour vision palette (standard, red-green friendly, blue-yellow friendly), extra contrast.
 
-**Account**: change your own password. **Admins**, **Single sign-on** and **API keys**: see [Admin accounts](#admin-accounts) and [Troubleshooting](#troubleshooting).
+**My account**: change your own password. **Admins**, **Single sign-on** and **API keys**: see [Admin accounts](#admin-accounts) and [Troubleshooting](#troubleshooting).
+
+**Export / Import**: download this server's setup as a file (choose the parts; tokens, secrets and admin passwords only on request, encrypted with a passphrase), or check a file from another WooSarr server and import the parts you choose. Nothing is written until you confirm, and dry-run is on afterwards. Details: [Export and import a configuration](#export-and-import-a-configuration-p15).
 
 ## Environment variables
 

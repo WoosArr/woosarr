@@ -29,6 +29,7 @@ from typing import Any, TypeVar
 import requests
 from plexapi.exceptions import BadRequest, NotFound, Unauthorized
 
+from woosarr.core import names as log_names
 from woosarr.plex_gateway import PlexLibrary, PlexUser
 
 log = logging.getLogger("woosarr.plex")
@@ -407,7 +408,7 @@ class PlexApiGateway:
         if not wanted:
             raise ValueError("an invite needs at least one library")
         section_ids = self._plex_section_ids(wanted)
-        log.info("plex: inviting %s with keys=%s", identifier, sorted(wanted))
+        log.info("plex: inviting %s with libraries %s", identifier, log_names.libraries(wanted))
         self._query(
             FRIENDINVITE.format(machineId=self.machine_id), "post", idempotent=False,
             json={"server_id": self.machine_id,
@@ -431,14 +432,14 @@ class PlexApiGateway:
             return
         section_ids = self._plex_section_ids(wanted)
         if share is not None:
-            log.info("plex: set libraries user=%s share=%s keys=%s", plex_user_id, share.id, sorted(wanted))
+            log.info("plex: set libraries user=%s share=%s: %s", plex_user_id, share.id, log_names.libraries(wanted))
             self._query(
                 FRIENDSERVERS.format(machineId=self.machine_id, serverId=share.id), "put", idempotent=False,
                 json={"server_id": self.machine_id, "shared_server": {"library_section_ids": section_ids}},
                 headers=headers,
             )
         else:
-            log.info("plex: share server with user=%s keys=%s", plex_user_id, sorted(wanted))
+            log.info("plex: share server with user=%s: %s", plex_user_id, log_names.libraries(wanted))
             if plex_user_id.startswith(UUID_PREFIX):
                 # Only the username is known (community friends list): invite by it,
                 # as python-plexapi's inviteFriend does.

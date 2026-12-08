@@ -66,6 +66,21 @@ class DashboardApiTests(unittest.TestCase):
         self.assertIn("open_requests", ids)
         self.assertIn("role_libraries", ids)
 
+    def test_requests_removed_from_seerr_over_a_week_ago_leave_the_tiles(self):
+        from datetime import timedelta
+
+        from woosarr.db.models import MediaRequest, utcnow
+        now = utcnow()
+        rows = [("Old removed", "deleted", 8), ("New removed", "deleted", 2), ("Old available", "available", 30),
+                ("Old pending", "pending", 30)]
+        with self.h.app.state.db.session() as s:
+            s.add_all([MediaRequest(seerr_request_id=i, discord_user_id="5", seerr_user_id=1, media_type="movie",
+                                    tmdb_id=i, title=title, status=st, status_at=now - timedelta(days=days))
+                       for i, (title, st, days) in enumerate(rows)])
+        r = self.c.get("/api/v1/dashboard/insights").json()["requests"]
+        self.assertEqual(r["by_status"], {"deleted": 1, "available": 1, "pending": 1})
+        self.assertEqual({x["title"] for x in r["recent"]}, {"New removed", "Old available", "Old pending"})
+
     def test_widgets_can_be_copied_and_renamed(self):
         base = self.c.get("/api/v1/dashboard/layout").json()["widgets"]
         mine = [{"id": "libraries", "size": "m", "title": "  All   libraries "},
@@ -176,6 +191,14 @@ class DashboardApiTests(unittest.TestCase):
             self.log.error("Ignoring exception in autocomplete (User: %s)", 100000000000000000 + _)
         s = self.c.get("/api/v1/status").json()
         self.assertEqual((s["recent_errors"], s["open_errors"]), (5, 1))  # one problem, five times
+
+    def test_resolved_problems_are_not_counted_as_open(self):
+        self.log.error("boom-old resolved problem")
+        old = next(g for g in self.c.get("/api/v1/errors").json() if g["message"].startswith("boom-old"))
+        self.assertEqual(self.c.put(f"/api/v1/errors/{old['fingerprint']}/resolved").status_code, 200)
+        self.log.error("boom-new open problem")
+        s = self.c.get("/api/v1/status").json()
+        self.assertEqual((s["recent_errors"], s["open_errors"]), (1, 1))  # live: "11 unresolved" with 1 open
 
     def errors(self, level="WARNING"):
         return {g["message"].split(" ", 1)[0]: g for g in self.c.get(f"/api/v1/errors?level={level}").json()}

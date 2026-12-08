@@ -292,6 +292,15 @@
             "title": "Bot Status",
             "type": "string"
           },
+          "button_order": {
+            "default": "link_first",
+            "enum": [
+              "link_first",
+              "invite_first"
+            ],
+            "title": "Button Order",
+            "type": "string"
+          },
           "dry_run": {
             "default": true,
             "title": "Dry Run",
@@ -320,6 +329,24 @@
             "default": false,
             "title": "Invite All Members",
             "type": "boolean"
+          },
+          "invite_button_label": {
+            "default": "Get a Plex invite",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Invite Button Label",
+            "type": "string"
+          },
+          "invite_button_style": {
+            "default": "success",
+            "enum": [
+              "primary",
+              "secondary",
+              "success",
+              "danger"
+            ],
+            "title": "Invite Button Style",
+            "type": "string"
           },
           "invite_role_ids": {
             "items": {
@@ -368,6 +395,24 @@
             "title": "Leave Policy",
             "type": "string"
           },
+          "link_button_label": {
+            "default": "Link my Plex account",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Link Button Label",
+            "type": "string"
+          },
+          "link_button_style": {
+            "default": "primary",
+            "enum": [
+              "primary",
+              "secondary",
+              "success",
+              "danger"
+            ],
+            "title": "Link Button Style",
+            "type": "string"
+          },
           "link_cooldown_seconds": {
             "default": 300,
             "maximum": 86400.0,
@@ -414,6 +459,36 @@
             "maxLength": 300,
             "pattern": "^(|https?://[^\\s/]+(/[^\\s]*)?)$",
             "title": "Public Url",
+            "type": "string"
+          },
+          "reaction_link_dm": {
+            "default": false,
+            "title": "Reaction Link Dm",
+            "type": "boolean"
+          },
+          "reaction_link_dm_closing_text": {
+            "default": "You can also use `/link` and `/invite` in the server.",
+            "maxLength": 1500,
+            "title": "Reaction Link Dm Closing Text",
+            "type": "string"
+          },
+          "reaction_link_dm_invite_text": {
+            "default": "\u2022 New to the Plex server? Press **{invite_button}** and enter your Plex email or username.",
+            "maxLength": 1500,
+            "title": "Reaction Link Dm Invite Text",
+            "type": "string"
+          },
+          "reaction_link_dm_no_invite_text": {
+            "default": "\u2022 New to the Plex server? Ask a server admin for an invite.",
+            "maxLength": 1500,
+            "title": "Reaction Link Dm No Invite Text",
+            "type": "string"
+          },
+          "reaction_link_dm_text": {
+            "default": "You reacted to get {roles} in **{server}**. Roles only unlock Plex libraries once your Discord account is linked to your Plex account.\n\u2022 Already on the Plex server? Press **{link_button}**.",
+            "maxLength": 1500,
+            "minLength": 1,
+            "title": "Reaction Link Dm Text",
             "type": "string"
           },
           "reconcile_interval_minutes": {
@@ -828,6 +903,47 @@
           "label"
         ],
         "title": "BuildOut",
+        "type": "object"
+      },
+      "CancelRemovalIn": {
+        "properties": {
+          "library_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Library Ids",
+            "type": "array"
+          },
+          "plex_user_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Plex User Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "plex_user_ids",
+          "library_ids"
+        ],
+        "title": "CancelRemovalIn",
+        "type": "object"
+      },
+      "CancelRemovalOut": {
+        "properties": {
+          "cancelled": {
+            "title": "Cancelled",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cancelled"
+        ],
+        "title": "CancelRemovalOut",
         "type": "object"
       },
       "ChannelOut": {
@@ -1422,6 +1538,60 @@
         "title": "ErrorGroupOut",
         "type": "object"
       },
+      "ExportIn": {
+        "properties": {
+          "include_secrets": {
+            "default": false,
+            "title": "Include Secrets",
+            "type": "boolean"
+          },
+          "parts": {
+            "description": "Parts to include; empty = all",
+            "items": {
+              "pattern": "^[a-z_]{1,32}$",
+              "type": "string"
+            },
+            "maxItems": 9,
+            "title": "Parts",
+            "type": "array"
+          },
+          "passphrase": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passphrase"
+          }
+        },
+        "title": "ExportIn",
+        "type": "object"
+      },
+      "ExportParts": {
+        "properties": {
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/PartInfo"
+            },
+            "title": "Parts",
+            "type": "array"
+          },
+          "passphrase_min": {
+            "title": "Passphrase Min",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "parts",
+          "passphrase_min"
+        ],
+        "title": "ExportParts",
+        "type": "object"
+      },
       "FeatureOut": {
         "properties": {
           "available": {
@@ -1529,6 +1699,238 @@
           "users"
         ],
         "title": "ImpactOut",
+        "type": "object"
+      },
+      "ImportPartOut": {
+        "properties": {
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "summary",
+          "counts"
+        ],
+        "title": "ImportPartOut",
+        "type": "object"
+      },
+      "ImportPreview": {
+        "properties": {
+          "available": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Available",
+            "type": "array"
+          },
+          "exported_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exported At"
+          },
+          "format": {
+            "title": "Format",
+            "type": "integer"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/ImportPartOut"
+            },
+            "title": "Parts",
+            "type": "array"
+          },
+          "secrets_found": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Secrets Found",
+            "type": "array"
+          },
+          "secrets_in_file": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secrets In File"
+          },
+          "secrets_readable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secrets Readable"
+          },
+          "source": {
+            "additionalProperties": true,
+            "title": "Source",
+            "type": "object"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          },
+          "woosarr": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Woosarr"
+          }
+        },
+        "required": [
+          "format",
+          "woosarr",
+          "exported_at",
+          "source",
+          "available",
+          "parts",
+          "warnings",
+          "secrets_in_file",
+          "secrets_found",
+          "secrets_readable"
+        ],
+        "title": "ImportPreview",
+        "type": "object"
+      },
+      "ImportResult": {
+        "properties": {
+          "available": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Available",
+            "type": "array"
+          },
+          "exported_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exported At"
+          },
+          "format": {
+            "title": "Format",
+            "type": "integer"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/ImportPartOut"
+            },
+            "title": "Parts",
+            "type": "array"
+          },
+          "reconnecting": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reconnecting",
+            "type": "array"
+          },
+          "secrets_found": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Secrets Found",
+            "type": "array"
+          },
+          "secrets_in_file": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secrets In File"
+          },
+          "secrets_readable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secrets Readable"
+          },
+          "source": {
+            "additionalProperties": true,
+            "title": "Source",
+            "type": "object"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          },
+          "woosarr": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Woosarr"
+          }
+        },
+        "required": [
+          "format",
+          "woosarr",
+          "exported_at",
+          "source",
+          "available",
+          "parts",
+          "warnings",
+          "secrets_in_file",
+          "secrets_found",
+          "secrets_readable",
+          "reconnecting"
+        ],
+        "title": "ImportResult",
         "type": "object"
       },
       "InsightsOut": {
@@ -1845,6 +2247,22 @@
             "title": "Library Id",
             "type": "string"
           },
+          "pending_removal": {
+            "default": false,
+            "title": "Pending Removal",
+            "type": "boolean"
+          },
+          "removal_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Removal Error"
+          },
           "shared": {
             "title": "Shared",
             "type": "boolean"
@@ -1993,6 +2411,48 @@
           "is_exempt"
         ],
         "title": "LibraryPatchIn",
+        "type": "object"
+      },
+      "LinkHelpPreview": {
+        "properties": {
+          "defaults": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Defaults",
+            "type": "object"
+          },
+          "invite": {
+            "title": "Invite",
+            "type": "string"
+          },
+          "no_invite": {
+            "title": "No Invite",
+            "type": "string"
+          },
+          "placeholders": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Placeholders",
+            "type": "object"
+          },
+          "styles": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Styles",
+            "type": "object"
+          }
+        },
+        "required": [
+          "defaults",
+          "placeholders",
+          "styles",
+          "invite",
+          "no_invite"
+        ],
+        "title": "LinkHelpPreview",
         "type": "object"
       },
       "LinkOut": {
@@ -2395,6 +2855,24 @@
           }
         },
         "title": "Ok",
+        "type": "object"
+      },
+      "PartInfo": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "count"
+        ],
+        "title": "PartInfo",
         "type": "object"
       },
       "PasswordChangeIn": {
@@ -3432,6 +3910,11 @@
             "title": "Enabled",
             "type": "boolean"
           },
+          "invite_button": {
+            "default": false,
+            "title": "Invite Button",
+            "type": "boolean"
+          },
           "legend": {
             "default": true,
             "title": "Legend",
@@ -3449,6 +3932,11 @@
             "minLength": 1,
             "title": "Legend Template",
             "type": "string"
+          },
+          "link_button": {
+            "default": false,
+            "title": "Link Button",
+            "type": "boolean"
           },
           "options": {
             "default": [],
@@ -3511,6 +3999,11 @@
             "title": "Id",
             "type": "integer"
           },
+          "invite_button": {
+            "default": false,
+            "title": "Invite Button",
+            "type": "boolean"
+          },
           "legend": {
             "default": true,
             "title": "Legend",
@@ -3528,6 +4021,11 @@
             "minLength": 1,
             "title": "Legend Template",
             "type": "string"
+          },
+          "link_button": {
+            "default": false,
+            "title": "Link Button",
+            "type": "boolean"
           },
           "message_id": {
             "anyOf": [
@@ -3632,6 +4130,11 @@
             "title": "Enabled",
             "type": "boolean"
           },
+          "invite_button": {
+            "default": false,
+            "title": "Invite Button",
+            "type": "boolean"
+          },
           "keep_old_reactions": {
             "default": true,
             "title": "Keep Old Reactions",
@@ -3654,6 +4157,11 @@
             "minLength": 1,
             "title": "Legend Template",
             "type": "string"
+          },
+          "link_button": {
+            "default": false,
+            "title": "Link Button",
+            "type": "boolean"
           },
           "options": {
             "default": [],
@@ -5192,7 +5700,7 @@
   },
   "info": {
     "title": "WooSarr",
-    "version": "1.2.1"
+    "version": "1.2.2"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -5742,6 +6250,198 @@
         "summary": "Auth Status",
         "tags": [
           "auth"
+        ]
+      }
+    },
+    "/api/v1/config/export": {
+      "post": {
+        "operationId": "export_config_api_v1_config_export_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The export file (download)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Config",
+        "tags": [
+          "config"
+        ]
+      }
+    },
+    "/api/v1/config/export/parts": {
+      "get": {
+        "operationId": "export_parts_api_v1_config_export_parts_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportParts"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Export Parts",
+        "tags": [
+          "config"
+        ]
+      }
+    },
+    "/api/v1/config/import": {
+      "post": {
+        "description": "Apply the chosen parts in one transaction; dry-run is on afterwards.",
+        "operationId": "import_config_api_v1_config_import_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "file": {
+                    "additionalProperties": true,
+                    "description": "The export file, as downloaded",
+                    "title": "File",
+                    "type": "object"
+                  },
+                  "parts": {
+                    "description": "Parts to import (incl. 'secrets'); empty = everything in the file",
+                    "items": {
+                      "pattern": "^[a-z_]{1,32}$",
+                      "type": "string"
+                    },
+                    "maxItems": 10,
+                    "title": "Parts",
+                    "type": "array"
+                  },
+                  "passphrase": {
+                    "anyOf": [
+                      {
+                        "maxLength": 1024,
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Passphrase"
+                  }
+                },
+                "required": [
+                  "file"
+                ],
+                "title": "ImportIn",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Import Config",
+        "tags": [
+          "config"
+        ]
+      }
+    },
+    "/api/v1/config/import/preview": {
+      "post": {
+        "description": "What importing the file would change here. Writes nothing.",
+        "operationId": "import_preview_api_v1_config_import_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "file": {
+                    "additionalProperties": true,
+                    "description": "The export file, as downloaded",
+                    "title": "File",
+                    "type": "object"
+                  },
+                  "parts": {
+                    "description": "Parts to import (incl. 'secrets'); empty = everything in the file",
+                    "items": {
+                      "pattern": "^[a-z_]{1,32}$",
+                      "type": "string"
+                    },
+                    "maxItems": 10,
+                    "title": "Parts",
+                    "type": "array"
+                  },
+                  "passphrase": {
+                    "anyOf": [
+                      {
+                        "maxLength": 1024,
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Passphrase"
+                  }
+                },
+                "required": [
+                  "file"
+                ],
+                "title": "ImportIn",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Import Preview",
+        "tags": [
+          "config"
         ]
       }
     },
@@ -8622,6 +9322,50 @@
         ]
       }
     },
+    "/api/v1/settings/link-help/preview": {
+      "post": {
+        "description": "The DM to an unlinked member who reacted, with these (unsaved) texts, both ways.",
+        "operationId": "preview_link_help_api_v1_settings_link_help_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Changes",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkHelpPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Link Help",
+        "tags": [
+          "status"
+        ]
+      }
+    },
     "/api/v1/settings/preview": {
       "post": {
         "description": "Who would gain/lose which libraries if these settings were saved (no Plex calls).",
@@ -8905,9 +9649,51 @@
         ]
       }
     },
+    "/api/v1/users/pending-removals/cancel": {
+      "post": {
+        "description": "Cancel pending removals the sync hasn't carried out yet (the library stays).",
+        "operationId": "cancel_removal_api_v1_users_pending_removals_cancel_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CancelRemovalIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CancelRemovalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Removal",
+        "tags": [
+          "users"
+        ]
+      }
+    },
     "/api/v1/users/remove-access": {
       "post": {
-        "description": "Remove libraries from users in Plex now (and their manual grants for them).\n\nLibraries a linked user's Discord roles grant are kept and reported, since the\nnext sync would add them back; change their roles (or the role mapping) instead.",
+        "description": "Remove libraries from users (and their manual grants for them), in the background (P14-17).\n\nRecorded as pending removals; the sync queued for these users takes them away in Plex, even\nlibraries shared directly in Plex. Answers at once with what will happen, from the last\nobserved shares: libraries a linked user's Discord roles grant are kept (`kept_by_roles`),\nsince the next sync would add them back; change their roles (or the role mapping) instead.\nThe Users page shows each as \"pending removal\" until it's done.",
         "operationId": "remove_access_api_v1_users_remove_access_post",
         "requestBody": {
           "content": {

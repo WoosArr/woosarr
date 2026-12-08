@@ -1,8 +1,8 @@
 name: Docker publish
 
 # Push to main, develop or a version tag: run CI first, then build and publish the
-# image to GHCR only if CI passes. Uses the built-in GITHUB_TOKEN; no stored registry
-# credentials. Pull requests run CI only (see ci.yml).
+# image to GHCR only if CI passes, with the built-in GITHUB_TOKEN. Pull requests run CI
+# only (see ci.yml).
 #
 # Image tags: develop → develop; v1.2.3 → 1.2.3, 1.2 and (if it's the newest release)
 # latest; every build also gets sha-<commit>. A release is one image carrying all its
@@ -12,6 +12,10 @@ name: Docker publish
 # Each platform builds natively on its own runner (amd64 on ubuntu-latest, arm64 on
 # ubuntu-24.04-arm; no QEMU) and is smoke-tested and scanned there. Publishing pushes each
 # platform by digest, then one job joins them into the multi-platform image with its tags.
+#
+# Releases are also copied to Docker Hub (docker.io/woosarr/woosarr: X.Y.Z, X.Y and latest,
+# never develop): Unraid's Community Apps reads an app's "Last Update" only from Docker Hub,
+# even for GHCR images (P14-19). Needs the DOCKERHUB_USERNAME variable and DOCKERHUB_TOKEN secret.
 
 on:
   push:
@@ -67,7 +71,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0  # all history and tags: the build's version counts commits since the last release
 
-      # Version (1.2.3 / 1.3.0-dev.N), channel, commit and commit date, baked into the image.
+      # Version (1.2.3 / 1.2.4-dev.N), channel, commit and commit date, baked into the image.
       - name: Build info
         id: build
         run: sh scripts/build-info.sh | tee -a "$GITHUB_OUTPUT"
@@ -158,7 +162,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0  # all history and tags: the build's version counts commits since the last release
 
-      # Version (1.2.3 / 1.3.0-dev.N), channel, commit and commit date, baked into the image.
+      # Version (1.2.3 / 1.2.4-dev.N), channel, commit and commit date, baked into the image.
       - name: Build info
         id: build
         run: sh scripts/build-info.sh | tee -a "$GITHUB_OUTPUT"
@@ -291,3 +295,23 @@ jobs:
         run: |
           docker buildx imagetools inspect "$IMAGE:$VERSION" | tee manifest.txt
           grep -q 'linux/amd64' manifest.txt && grep -q 'linux/arm64' manifest.txt
+
+      - name: Log in to Docker Hub
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # The same multi-platform image (same digest), release tags only.
+      - name: Copy the release to Docker Hub
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          LATEST: ${{ steps.newest.outputs.latest }}
+        run: |
+          hub="docker.io/${GITHUB_REPOSITORY,,}"
+          tags=(-t "$hub:$VERSION" -t "$hub:${VERSION%.*}")
+          [ "$LATEST" = "true" ] && tags+=(-t "$hub:latest")
+          docker buildx imagetools create "${tags[@]}" "$IMAGE:$VERSION"
+          docker buildx imagetools inspect "$hub:$VERSION"

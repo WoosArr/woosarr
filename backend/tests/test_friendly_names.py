@@ -25,10 +25,38 @@ class FriendlyNameTests(unittest.TestCase):
         client = SimpleNamespace(is_ready=lambda: True, guild_id=int(GUILD), get_guild=lambda _g: guild,
                                  user=SimpleNamespace(id=42424242424242424242, name="WooSarr"))
         friendly_names.refresh(self.h.app.state.db, SimpleNamespace(_client=client))
-        self.addCleanup(names.update, {}, {})
+        self.addCleanup(names.update, {}, {}, {}, {})
 
     def tearDown(self):
         self.h.close()
+
+    def test_library_ids_and_lists_get_names(self):
+        names.update(plex={"183715749": "Plex rwoot_plex"}, libraries={"4": "Anime Movies", "6": "TV"})
+        self.assertEqual(names.annotate("user=183715749 remove library=4 reason=x"),
+                         "user=183715749 (Plex rwoot_plex) remove library=4 (Anime Movies) reason=x")
+        self.assertEqual(names.annotate("inventory libraries=4 users=3"), "inventory libraries=4 users=3")
+        self.assertEqual(names.library_names(["6", "4", "9"]), "9, Anime Movies, TV")
+        self.assertEqual(names.user_names(["183715749", "7"]), "rwoot_plex, 7")
+        # "name (id)" helpers; an id with no name stays an id (owner 2026-12-07).
+        self.assertEqual(names.library("4"), "Anime Movies (4)")
+        self.assertEqual(names.libraries(["9", "6", "4"]), "Anime Movies (4), TV (6), 9")
+        self.assertEqual(names.plex_user("183715749"), "rwoot_plex (183715749)")
+        self.assertEqual(names.plex_user("7", "fred"), "fred (7)")
+        self.assertEqual(names.plex_user("7"), "7")
+        names.remember_post(3, "Movie Night (roles)")
+        self.assertEqual(names.post(3), "3 (Movie Night [roles])")
+        self.assertEqual(names.annotate("target=library:4 target=reaction_post:3"),
+                         "target=library:4 (Anime Movies) target=reaction_post:3 (Movie Night [roles])")
+
+    def test_audit_line_names_its_target(self):
+        from woosarr.db.models import Library
+        from woosarr.services import audit
+        with self.h.app.state.db.session() as s:
+            s.add(Library(library_id="4", title="Anime Movies", type="movie"))
+            s.flush()
+            with self.assertLogs("woosarr.audit", "INFO") as logs:
+                audit.record(s, "admin:x", "library_exempt_changed", "library", "4", exempt=True)
+        self.assertIn("target=library:4 (Anime Movies)", logs.output[-1])
 
     def test_ids_in_a_warning_get_names(self):
         logging.getLogger("discord.app_commands.tree").error(

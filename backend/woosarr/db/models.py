@@ -222,6 +222,24 @@ class ManualGrant(Base):
     granted_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 
+class PendingRemoval(Base):
+    """An admin's "Remove libraries" waiting for the sync to take the library away in Plex (P14-17).
+
+    Cleared once a run leaves the library unshared (or the user's Discord roles grant it); kept in
+    dry-run. last_error: why the last write failed (shown on the Users page)."""
+
+    __tablename__ = "pending_removals"
+    plex_user_id: Mapped[str] = mapped_column(
+        ForeignKey("plex_users.plex_user_id", ondelete="CASCADE"), primary_key=True
+    )
+    library_id: Mapped[str] = mapped_column(
+        ForeignKey("libraries.library_id", ondelete="CASCADE"), primary_key=True
+    )
+    requested_by: Mapped[str] = mapped_column(String(100))
+    requested_at: Mapped[datetime] = mapped_column(default=utcnow)
+    last_error: Mapped[str | None] = mapped_column(String(500), default=None)
+
+
 class LibraryState(Base):
     """Last observed live share state (what Plex said, not what we want)."""
 
@@ -277,6 +295,11 @@ class ReactionPost(Base):
     retired_options: Mapped[list[Any]] = mapped_column(JSON, default=list, server_default="[]")
     # The next publish also removes the reactions for emoji the post no longer uses (Manage Messages).
     clear_old_reactions: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    # Buttons under the post (services/link_help.py), each on its own row: link your Plex account,
+    # get a Plex invite. buttons_posted: which ones the posted message has ("link,invite").
+    link_button: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    invite_button: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    buttons_posted: Mapped[str] = mapped_column(String(32), default="", server_default="")
     # Exactly what was last posted, to edit the message only when the text changes.
     rendered_content: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)

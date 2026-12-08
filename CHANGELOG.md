@@ -4,6 +4,40 @@ All notable changes. Versions follow [semver](https://semver.org); images are pu
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-12-08
+
+New features, fixes and security updates: config export and import (with restore on a new server's first-run screen), help for members who react but aren't linked (a DM and buttons under reaction posts, both off by default), Remove libraries works in the background like Add libraries, log lines name users, libraries, roles and posts next to their ids, a stalled disk no longer makes every page fail, releases are also on Docker Hub so the Unraid listing can show *Last Update*, and security updates (React Router, log injection, CodeQL scanning). Update by pulling `latest` (or `1.2.2`).
+
+### Added
+- **Config export and import**: *Settings → Export / Import*.
+  - Export downloads a JSON file, straight to the browser (nothing is kept on the server), with any of settings, libraries and role mappings, manual grants, reaction posts, single sign-on, member links, admin accounts, request history and audit history. Tokens and secrets only on request, encrypted with a passphrase.
+  - Import shows what a file would change before anything is written: libraries matched by title on another Plex server, roles by name on another Discord server, posts that need publishing again. Then it applies the parts you choose in one step and turns dry-run on.
+  - A new server's first-run screen can restore from an export: create the admin, then review and import the file.
+  - Also `POST /api/v1/config/export`, `/config/import/preview`, `/config/import` (admin keys) and `python -m woosarr.admin export` / `import` from the host.
+- **Help for members who react but aren't linked** (both off by default):
+  - *Settings → Linking → Unlinked members who react*: the bot DMs a member without a linked Plex account who reacts to a reaction post, with a **Link my Plex account** button and, if they may invite themselves, a **Get a Plex invite** button. At most once a week per member.
+  - Reaction posts can show the same two buttons under the message, each on its own line. Members get a private answer: the `/link` choices, or the invite form (or a note to ask an admin).
+  - Pressing **Get a Plex invite** before reacting for any role says to react first, instead of opening the form and then refusing the invite.
+  - The DM's text (four parts, with placeholders and a preview) and both buttons' labels, colours (Blurple, Grey, Green or Red) and order are editable in the same place. Posted buttons follow a change by themselves.
+
+### Changed
+- **Log lines name things, not just numbers**: Plex users, libraries, Discord roles, reaction posts, invites, requests and emoji appear by name next to their id ("Anime Movies (4)", "3 (Movie Night)"), including in technical errors and audit lines. Things without a name keep their id.
+- **Releases are also on Docker Hub** as `woosarr/woosarr` (the same image as `ghcr.io/woosarr/woosarr`, release tags only), so Unraid's Community Apps can show the date of the last update: it reads that date only from Docker Hub. The 1.2.1 notes said the listing shows releases as updates; that was true for its changelog, not for *Last Update*.
+- **Remove libraries works in the background, like Add libraries.** The window closes at once instead of waiting until Plex was changed for every user (and behind a running sync). The sync then takes the libraries away; until it has, the user's row shows **pending removal** (or **removal failed** with the reason, retried on the next sync), with a **Cancel removal** button. The results screen and its *Undo* are gone: add a library back with *Add libraries*. `POST /api/v1/users/remove-access` answers with what will happen; new `POST /api/v1/users/pending-removals/cancel`.
+- Dashboard request tiles (*Requests*, *Requests by status*) leave out requests removed from Seerr more than 7 days ago, as the Requests page already did.
+- `develop` builds carry the next patch version (after 1.2.1: `1.2.2-dev.N`, was `1.3.0-dev.N`). Whether a release is a minor or major one instead is decided when it's made.
+
+### Fixed
+- **A stalled disk no longer makes every page fail.** While another write holds the database lock, pages skip saving the session's "last seen" time and alert auto-resolutions (a later request saves them) instead of each waiting 30 s until the connection pool ran out (live 2026-11-18: about 60 errors in two bursts). A write that still can't get through is answered "database busy" (503, retry in 5 s) instead of a crash, logged as one warning a minute that clears itself once a write works again.
+- The "discord gateway still disconnected" warning clears itself when the bot reconnects.
+- The dashboard's "N unresolved errors" banner counted resolved problems too (live: "11 unresolved" with one open).
+
+### Security
+- React Router updated to 7.18.7 (two advisories in its server-side rendering code, which WooSarr doesn't use).
+- Values in WooSarr's log lines (a typed username, an SSO provider name in the URL, an error text) have line breaks and other control characters shown escaped (`\n`), so they can't look like a new log line in `docker logs` or carry terminal escapes. Flagged by the new CodeQL scan (log injection).
+- CodeQL code scanning for the Python and TypeScript code and the workflows, on every push and pull request and weekly.
+- A console password reset or unlock (`python -m woosarr.admin`) shows as **Console (container)** on the audit trail, and a reset records what else it changed: generated or typed, unlocked, re-enabled, single sign-on turned off, sessions signed out.
+
 ## [1.2.1] - 2026-11-14
 
 Fixes from an audit and the live logs: a library or friend that briefly drops out of Plex's answers no longer loses its mappings, grants or share status, the Seerr status check skips one erroring request instead of stopping, the Discord bot no longer reads the database on its event loop, invite, password and settings fixes, quieter logs, and a dependency security update. The Unraid listing now shows releases as updates. Update by pulling `latest` (or `1.2.1`).

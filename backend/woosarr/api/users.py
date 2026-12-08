@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from typing import Annotated, Literal
 
@@ -17,13 +18,16 @@ from woosarr.db.models import (
     DiscordRole,
     Library,
     ManualGrant,
+    PendingRemoval,
     PlexInvite,
     PlexUser,
     utcnow,
 )
 from woosarr.services import audit, impact, link_service
-from woosarr.services.access import library_sources, load_snapshot, user_state
+from woosarr.services.access import library_sources, load_snapshot, role_libraries, user_state
 from woosarr.services.discord_bot import DiscordConfigError
+
+log = logging.getLogger("woosarr.users")
 
 router = APIRouter(tags=["users"], dependencies=[Depends(require_admin)])
 
@@ -50,6 +54,9 @@ class LibraryAccess(BaseModel):
     title: str
     sources: list[Literal["role", "manual", "exempt", "external"]]
     shared: bool  # currently shared on Plex (last observed)
+    # An admin's "Remove libraries" the next sync carries out (P14-17); removal_error: why it failed last time.
+    pending_removal: bool = False
+    removal_error: str | None = None
 
 
 class UserOut(BaseModel):
@@ -84,6 +91,7 @@ def _users(db, only: str | None = None) -> list[UserOut]:
     snap = load_snapshot(db)
     roles = {r.role_id: r for r in db.scalars(select(DiscordRole))}
     titles = dict(db.execute(select(Library.library_id, Library.title)).all())
+    removal_errors = {(r.plex_user_id, r.library_id): r.last_error for r in db.scalars(select(PendingRemoval))}
     stmt = select(PlexUser).order_by(func.lower(PlexUser.username), PlexUser.username)
     if only:
         stmt = stmt.where(PlexUser.plex_user_id == only)
@@ -100,6 +108,9 @@ def _users(db, only: str | None = None) -> list[UserOut]:
                 member_roles += [r for r in member.role_ids if r not in member_roles]
         state = user_state(snap, user.plex_user_id, settings, current)
         sources = library_sources(snap, state, current)
+        # Pending removals a linked user's roles don't overrule; one not shared now is simply not added.
+        removing = (state.removals - (role_libraries(snap, state.role_ids) if state.linked else frozenset())
+                    if state else frozenset())
         out.append(
             UserOut(
                 plex_user_id=user.plex_user_id,
@@ -116,8 +127,11 @@ def _users(db, only: str | None = None) -> list[UserOut]:
                     if r in roles and not roles[r].deleted
                 ],
                 libraries=[
-                    LibraryAccess(library_id=lib, title=titles.get(lib, lib), sources=src, shared=lib in current)
+                    LibraryAccess(library_id=lib, title=titles.get(lib, lib), sources=src, shared=lib in current,
+                                  pending_removal=lib in removing,
+                                  removal_error=removal_errors.get((user.plex_user_id, lib)) if lib in removing else None)
                     for lib, src in sources.items()
+                    if lib in current or lib not in removing
                 ],
                 manual_library_ids=sorted(snap.manual.get(user.plex_user_id, frozenset())),
             )
@@ -194,6 +208,17 @@ def manual_grants(body: ManualGrantsIn, request: Request, db: DbDep, principal: 
             elif body.action == "remove" and (uid, lib) in existing:
                 db.execute(delete(ManualGrant).where(ManualGrant.plex_user_id == uid, ManualGrant.library_id == lib))
                 changed += 1
+    if body.action == "add":  # adding a library back cancels its pending removal (P14-17)
+        pending = list(db.scalars(select(PendingRemoval).where(PendingRemoval.plex_user_id.in_(known_users),
+                                                                PendingRemoval.library_id.in_(known_libs))))
+        for row in pending:
+            db.delete(row)
+            audit.record(db, principal.actor, "access_removal_cancelled", "plex_user", row.plex_user_id,
+                         library_ids=[row.library_id])
+        if pending:
+            log.info("manual grants by %s cancelled %s pending removal(s)", principal.actor, len(pending))
+            if not changed:
+                request.app.state.sync.trigger(sorted(known_users), f"removal cancelled by {principal.actor}")
     if changed:
         audit.record(db, principal.actor, f"manual_grant_{body.action}", "plex_users", ",".join(sorted(known_users))[:100],
                      plex_user_ids=sorted(known_users), library_ids=sorted(known_libs), changed=changed)
@@ -219,20 +244,43 @@ class RemoveAccessResult(BaseModel):
 
 @router.post("/users/remove-access", response_model=list[RemoveAccessResult])
 def remove_access(body: RemoveAccessIn, request: Request, db: DbDep, principal: AdminDep) -> list[RemoveAccessResult]:
-    """Remove libraries from users in Plex now (and their manual grants for them).
+    """Remove libraries from users (and their manual grants for them), in the background (P14-17).
 
-    Libraries a linked user's Discord roles grant are kept and reported, since the
-    next sync would add them back; change their roles (or the role mapping) instead.
+    Recorded as pending removals; the sync queued for these users takes them away in Plex, even
+    libraries shared directly in Plex. Answers at once with what will happen, from the last
+    observed shares: libraries a linked user's Discord roles grant are kept (`kept_by_roles`),
+    since the next sync would add them back; change their roles (or the role mapping) instead.
+    The Users page shows each as "pending removal" until it's done.
     """
     names = dict(db.execute(select(PlexUser.plex_user_id, PlexUser.username)
                             .where(PlexUser.plex_user_id.in_(body.plex_user_ids))).all())
     missing = sorted(set(body.plex_user_ids) - set(names))
     if missing:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"unknown Plex users: {missing[:10]}")
+    unknown = sorted(set(body.library_ids) - set(db.scalars(select(Library.library_id)
+                                                             .where(Library.library_id.in_(body.library_ids)))))
+    if unknown:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"unknown libraries: {unknown[:10]}")
     dry_run = app_settings.load(db).dry_run
-    db.commit()  # release the session before the sync worker takes its lock
-    results = request.app.state.sync.remove_access(body.plex_user_ids, body.library_ids, principal.actor)
+    db.commit()  # the removals are recorded in their own session
+    results = request.app.state.sync.request_removal(body.plex_user_ids, body.library_ids, principal.actor)
     return [RemoveAccessResult(**r, username=names.get(str(r["plex_user_id"]), ""), dry_run=dry_run) for r in results]
+
+
+class CancelRemovalIn(BaseModel):
+    plex_user_ids: list[str] = Field(min_length=1, max_length=500)
+    library_ids: list[str] = Field(min_length=1, max_length=200)
+
+
+class CancelRemovalOut(BaseModel):
+    cancelled: int
+
+
+@router.post("/users/pending-removals/cancel", response_model=CancelRemovalOut)
+def cancel_removal(body: CancelRemovalIn, request: Request, principal: AdminDep) -> CancelRemovalOut:
+    """Cancel pending removals the sync hasn't carried out yet (the library stays)."""
+    return CancelRemovalOut(cancelled=request.app.state.sync.cancel_removal(body.plex_user_ids, body.library_ids,
+                                                                            principal.actor))
 
 
 class RemovePreview(BaseModel):

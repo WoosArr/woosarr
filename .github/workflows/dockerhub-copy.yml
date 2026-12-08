@@ -1,0 +1,50 @@
+name: Docker Hub copy
+
+# Copies a published release from GHCR to Docker Hub (docker.io/woosarr/woosarr): X.Y.Z, X.Y,
+# and latest if it's the newest release. "Docker publish" does this for every new release;
+# this is for a release from before that (P14-19), or to retry a failed copy. Unraid's
+# Community Apps reads an app's "Last Update" only from Docker Hub, even for GHCR images.
+# Needs the DOCKERHUB_USERNAME variable and DOCKERHUB_TOKEN secret.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release to copy, e.g. 1.2.1"
+        required: true
+
+# No token permissions unless a job asks for them.
+permissions: {}
+
+jobs:
+  copy:
+    name: Copy ${{ inputs.version }} to Docker Hub
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # latest only for the newest release, as in "Docker publish".
+      - name: Copy the release
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "not a release version: $VERSION"; exit 1; }
+          newest=$(git ls-remote --tags --refs "https://github.com/${GITHUB_REPOSITORY}.git" 'v*.*.*' \
+            | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+          echo "newest release tag: ${newest:-none}; copying: v$VERSION"
+          src="ghcr.io/${GITHUB_REPOSITORY,,}:$VERSION"
+          hub="docker.io/${GITHUB_REPOSITORY,,}"
+          tags=(-t "$hub:$VERSION" -t "$hub:${VERSION%.*}")
+          [ "$newest" = "v$VERSION" ] && tags+=(-t "$hub:latest")
+          docker buildx imagetools create "${tags[@]}" "$src"
+          docker buildx imagetools inspect "$hub:$VERSION"

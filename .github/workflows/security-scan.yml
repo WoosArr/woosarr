@@ -10,6 +10,9 @@ name: Security scan
 #    raised pins) and scans it: a finding counts as fixed only if the fresh image no longer has it,
 #    so an advisory without a released fix never causes a rebuild a day.
 # 4. Uploads the result (notes.json, changes.patch, summary.md) as the artifact security-<ref>.
+#
+# No pip/npm caches: a cache written here (on main's scope, by a scheduled run) would be read by
+# every later workflow, and this job installs whatever the branch's lockfiles say.
 
 on:
   workflow_call:
@@ -50,6 +53,13 @@ jobs:
       IMAGE: ${{ inputs.image }}
       BRANCH: ${{ inputs.ref }}
     steps:
+      # Only this repository's own release and integration branches, never pull request code.
+      - name: Only main or develop
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          case "$REF" in main|develop) ;; *) echo "refusing to scan '$REF'"; exit 1 ;; esac
+
       - name: Checkout ${{ inputs.ref }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,16 +70,10 @@ jobs:
         with:
           python-version: "3.14"
           check-latest: true
-          cache: pip
-          cache-dependency-path: |
-            backend/pyproject.toml
-            backend/constraints.txt
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
 
       - name: Output folders
         run: |

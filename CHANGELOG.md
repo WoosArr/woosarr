@@ -4,6 +4,10 @@ All notable changes. Versions follow [semver](https://semver.org); images are pu
 
 ## [Unreleased]
 
+### Changed
+- **Daily security updates.** Every day at 4 AM Central, the published `latest` and `develop` images and their Python and web UI packages are checked for security fixes. When a fresh build fixes something (a HIGH or CRITICAL image vulnerability, a pip-audit finding, or an npm audit finding of moderate or higher), `latest` gets a patch release with only those fixes and `develop` is rebuilt with them; anything that can't be fixed automatically opens an issue. See `docs/security-updates.md`.
+- Image builds refresh Debian's security updates for every new commit (was once a day).
+
 ## [1.2.2] - 2026-12-08
 
 New features, fixes and security updates: config export and import (with restore on a new server's first-run screen), help for members who react but aren't linked (a DM and buttons under reaction posts, both off by default), Remove libraries works in the background like Add libraries, log lines name users, libraries, roles and posts next to their ids, a stalled disk no longer makes every page fail, releases are also on Docker Hub so the Unraid listing can show *Last Update*, and security updates (React Router, log injection, CodeQL scanning). Update by pulling `latest` (or `1.2.2`).

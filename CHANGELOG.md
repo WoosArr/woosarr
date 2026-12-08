@@ -4,6 +4,10 @@ All notable changes. Versions follow [semver](https://semver.org); images are pu
 
 ## [Unreleased]
 
+## [1.2.3] - 2026-12-08
+
+Daily security updates: every day at 4 AM Central the published images and their packages are checked, and when a fresh build fixes a security problem, `latest` gets a patch release with only that fix (and `develop` is rebuilt). Image builds also refresh Debian's security updates for every new commit. Nothing else changed since 1.2.2. Update by pulling `latest` (or `1.2.3`).
+
 ### Changed
 - **Daily security updates.** Every day at 4 AM Central, the published `latest` and `develop` images and their Python and web UI packages are checked for security fixes. When a fresh build fixes something (a HIGH or CRITICAL image vulnerability, a pip-audit finding, or an npm audit finding of moderate or higher), `latest` gets a patch release with only those fixes and `develop` is rebuilt with them; anything that can't be fixed automatically opens an issue. See `docs/security-updates.md`.
 - Image builds refresh Debian's security updates for every new commit (was once a day).

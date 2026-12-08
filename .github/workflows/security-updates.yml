@@ -54,7 +54,22 @@ jobs:
       run: ${{ steps.when.outputs.run }}
       act: ${{ steps.when.outputs.act }}
       app: ${{ steps.when.outputs.app }}
+      app_problem: ${{ steps.when.outputs.app_problem }}
     steps:
+      # Proves the App is installed here with the permissions the release needs (a token asking for
+      # more than the installation grants is refused), on every run including dry runs. Nothing is
+      # written with it; it's revoked when the job ends.
+      - name: App token check
+        id: app
+        if: vars.SECURITY_APP_CLIENT_ID != ''
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.SECURITY_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SECURITY_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
       - id: when
         env:
           EVENT: ${{ github.event_name }}
@@ -62,6 +77,8 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run }}
           CLIENT_ID: ${{ vars.SECURITY_APP_CLIENT_ID }}
           KEY_SET: ${{ secrets.SECURITY_APP_PRIVATE_KEY != '' }}
+          TOKEN_OK: ${{ steps.app.outcome == 'success' }}
+          SLUG: ${{ steps.app.outputs.app-slug }}
         run: |
           offset=$(TZ=America/Chicago date +%z)
           run=false
@@ -72,7 +89,17 @@ jobs:
             run=true
           fi
           app=false
-          if [ -n "$CLIENT_ID" ] && [ "$KEY_SET" = true ]; then app=true; fi
+          problem=""
+          if [ -n "$CLIENT_ID" ] && [ "$KEY_SET" = true ]; then
+            if [ "$TOKEN_OK" = true ]; then
+              app=true; echo "GitHub App $SLUG: token with contents and pull requests write works."
+            else
+              problem="The GitHub App is configured but no token could be made: is it installed on this repository, with Contents and Pull requests set to Read and write, and is SECURITY_APP_PRIVATE_KEY its current key?"
+            fi
+          elif [ -n "$CLIENT_ID" ] || [ "$KEY_SET" = true ]; then
+            problem="Only one of SECURITY_APP_CLIENT_ID (variable) and SECURITY_APP_PRIVATE_KEY (secret) is set."
+          fi
+          echo "app_problem=$problem" >> "$GITHUB_OUTPUT"
           act=false
           if [ "$run" = true ] && [ "$DRY_RUN" != true ] && [ "$app" = true ]; then act=true; fi
           echo "Chicago offset $offset, schedule '${SCHEDULE:-manual}': run=$run, act=$act (dry run: ${DRY_RUN:-false}, app set up: $app)"
@@ -263,6 +290,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           DRY_RUN: ${{ inputs.dry_run }}
           APP: ${{ needs.when.outputs.app }}
+          APP_PROBLEM: ${{ needs.when.outputs.app_problem }}
           R_SCAN_MAIN: ${{ needs.scan-main.result }}
           R_SCAN_DEVELOP: ${{ needs.scan-develop.result }}
           R_RELEASE: ${{ needs.release-main.result }}
@@ -280,6 +308,7 @@ jobs:
           done
           [ -n "$MAIN_BLOCKED" ] && add "main (latest) can't be fixed automatically: $MAIN_BLOCKED"
           [ -n "$DEVELOP_BLOCKED" ] && add "develop can't be fixed automatically: $DEVELOP_BLOCKED"
+          [ -n "$APP_PROBLEM" ] && add "$APP_PROBLEM"
           if [ "$APP" != true ] && { [ "$MAIN_NEEDED" = true ] || [ "$DEVELOP_NEEDED" = true ]; }; then
             add "Security fixes are available, but the GitHub App isn't set up (SECURITY_APP_CLIENT_ID / SECURITY_APP_PRIVATE_KEY, docs/security-updates.md), so nothing was rebuilt."
           fi

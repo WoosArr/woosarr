@@ -71,7 +71,7 @@ The workflow's built-in token can't start CI or publishing with its own pushes a
 
 ## Running it by hand
 
-Once the workflow is on `main` (scheduled workflows run from the default branch), go to *Actions* → *Security updates* → *Run workflow*. **Dry run** is on by default: it scans and reports, with no pull requests, release, rebuild or issue changes. You can also start it from the command line:
+Once the workflow is on `main` (scheduled workflows run from the default branch), go to *Actions* → *Security updates* → *Run workflow*. **Dry run** is on by default: it scans and reports, with no pull requests, release, rebuild or issue changes. Every run, dry or not, also checks that the App can get a token with the permissions above. The *4 AM Central?* job's log says so, and a failure is reported. You can also start it from the command line:
 
 ```
 gh workflow run security-updates.yml --repo WoosArr/woosarr -f dry_run=true

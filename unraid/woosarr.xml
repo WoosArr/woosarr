@@ -25,11 +25,11 @@
 - **Web UI on port 31337:** customizable dashboard, alerts, live logs, light/dark themes and colour-vision palettes, admin sign-in with a password or single sign-on (Okta, Entra ID, Google, ADFS, any OIDC provider).
 
 Setup: open the WebUI with the first-run setup code from the container log. Documentation: https://github.com/WoosArr/woosarr</Overview>
-  <Changes>### 1.2.1 (2026-11-14)
-Fixes from an audit and the live logs: a library or friend that briefly drops out of Plex's answers no longer loses its mappings, grants or share status, the Seerr status check skips one erroring request instead of stopping, the Discord bot no longer reads the database on its event loop, invite, password and settings fixes, quieter logs, and a dependency security update. The Unraid listing now shows releases as updates. Update by pulling `latest` (or `1.2.1`).
+  <Changes>### 1.2.2 (2026-12-08)
+New features, fixes and security updates: config export and import (with restore on a new server's first-run screen), help for members who react but aren't linked (a DM and buttons under reaction posts, both off by default), Remove libraries works in the background like Add libraries, log lines name users, libraries, roles and posts next to their ids, a stalled disk no longer makes every page fail, releases are also on Docker Hub so the Unraid listing can show *Last Update*, and security updates (React Router, log injection, CodeQL scanning). Update by pulling `latest` (or `1.2.2`).
 
 Full changelog: https://github.com/WoosArr/woosarr/blob/main/CHANGELOG.md</Changes>
-  <Date>2026-11-14</Date>
+  <Date>2026-12-08</Date>
   <Requires>A Plex server you own (WooSarr signs in as the owner) and a Discord bot application with the Server Members Intent turned on. Seerr is optional (for /request).</Requires>
   <ExtraSearchTerms>plex discord roles libraries sharing access bot seerr overseerr jellyseerr invite</ExtraSearchTerms>
   <License>AGPL-3.0</License>

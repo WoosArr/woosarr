@@ -21,18 +21,6 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     WOOSARR_STATIC_DIR=/app/static \
     WOOSARR_PORT=31337
 
-# Debian's security fixes, even before the python image is rebuilt with them (live 2026-11-10:
-# zlib CVEs fixed in Debian, not yet in python:3.14-slim, failed CI's scan). CI passes the
-# commit's day so the build cache can't keep this layer older than a day's commits.
-ARG WOOSARR_OS_UPDATES=""
-RUN echo "os updates: ${WOOSARR_OS_UPDATES:-local}" \
-    && apt-get update \
-    && apt-get upgrade -y --no-install-recommends \
-    && apt-get install -y --no-install-recommends gosu \
-    && rm -rf /var/lib/apt/lists/* \
-    && groupadd -g 99 woosarr \
-    && useradd -u 99 -g 99 -d /app -s /usr/sbin/nologin woosarr
-
 WORKDIR /app
 # Dependencies first, in their own layer: constraints.txt is exactly the pinned runtime
 # set (P10-05, `make lock`), so this layer stays cached until a dependency changes. Code
@@ -45,6 +33,20 @@ RUN python -c "import tomllib; print('\n'.join(tomllib.load(open('pyproject.toml
         > /tmp/requirements.txt \
     && pip install --no-cache-dir -r /tmp/requirements.txt -c constraints.txt \
     && rm /tmp/requirements.txt
+
+# Debian's security fixes, even before the python image is rebuilt with them (live 2026-11-10:
+# zlib CVEs fixed in Debian, not yet in python:3.14-slim, failed CI's scan). CI passes the commit's
+# time (or the run for a security rebuild, P14-22), so the build cache never keeps this layer older
+# than the commit being built. It comes after the dependency layer so that layer stays cached.
+ARG WOOSARR_OS_UPDATES=""
+RUN echo "os updates: ${WOOSARR_OS_UPDATES:-local}" \
+    && apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends gosu \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd -g 99 woosarr \
+    && useradd -u 99 -g 99 -d /app -s /usr/sbin/nologin woosarr
+
 COPY backend/woosarr ./woosarr
 # pip is only needed to build the image. Removing it also removes its bundled copies of
 # certifi, urllib3, msgpack and pkg_resources, which Trivy reported as vulnerable even though

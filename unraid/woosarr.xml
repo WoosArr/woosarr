@@ -25,8 +25,8 @@
 - **Web UI on port 31337:** customizable dashboard, alerts, live logs, light/dark themes and colour-vision palettes, admin sign-in with a password or single sign-on (Okta, Entra ID, Google, ADFS, any OIDC provider).
 
 Setup: open the WebUI with the first-run setup code from the container log. Documentation: https://github.com/WoosArr/woosarr</Overview>
-  <Changes>### 1.2.2 (2026-12-08)
-New features, fixes and security updates: config export and import (with restore on a new server's first-run screen), help for members who react but aren't linked (a DM and buttons under reaction posts, both off by default), Remove libraries works in the background like Add libraries, log lines name users, libraries, roles and posts next to their ids, a stalled disk no longer makes every page fail, releases are also on Docker Hub so the Unraid listing can show *Last Update*, and security updates (React Router, log injection, CodeQL scanning). Update by pulling `latest` (or `1.2.2`).
+  <Changes>### 1.2.3 (2026-12-08)
+Daily security updates: every day at 4 AM Central the published images and their packages are checked, and when a fresh build fixes a security problem, `latest` gets a patch release with only that fix (and `develop` is rebuilt). Image builds also refresh Debian's security updates for every new commit. Nothing else changed since 1.2.2. Update by pulling `latest` (or `1.2.3`).
 
 Full changelog: https://github.com/WoosArr/woosarr/blob/main/CHANGELOG.md</Changes>
   <Date>2026-12-08</Date>

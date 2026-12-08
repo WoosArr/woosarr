@@ -1,0 +1,159 @@
+name: Security scan
+
+# One branch's half of the daily security update (security-updates.yml, plan P14-22). No secrets
+# and a read-only token: this job installs and runs third-party packages (pip, npm, the image).
+#
+# 1. Scans the published image (Trivy, HIGH/CRITICAL), the Python packages (pip-audit) and the
+#    web UI packages (npm audit, moderate and up), the same checks CI fails on.
+# 2. Raises pinned Python packages that have a fix (backend/constraints.txt) and runs `npm audit fix`.
+# 3. If anything could be fixed, builds a fresh image (newest base image and Debian packages, the
+#    raised pins) and scans it: a finding counts as fixed only if the fresh image no longer has it,
+#    so an advisory without a released fix never causes a rebuild a day.
+# 4. Uploads the result (notes.json, changes.patch, summary.md) as the artifact security-<ref>.
+#
+# No pip/npm caches: a cache written here (on main's scope, by a scheduled run) would be read by
+# every later workflow, and this job installs whatever the branch's lockfiles say.
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: "Branch to scan (main or develop)"
+        required: true
+        type: string
+      image:
+        description: "Its published image"
+        required: true
+        type: string
+    outputs:
+      needed:
+        description: "true when a rebuild fixes something"
+        value: ${{ jobs.scan.outputs.needed }}
+      blocked:
+        description: "true when something would still fail CI after the fixes"
+        value: ${{ jobs.scan.outputs.blocked }}
+      reason:
+        description: "Why it's blocked, one line"
+        value: ${{ jobs.scan.outputs.reason }}
+
+permissions: {}
+
+jobs:
+  scan:
+    name: Scan ${{ inputs.ref }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      needed: ${{ steps.decide.outputs.needed }}
+      blocked: ${{ steps.decide.outputs.blocked }}
+      reason: ${{ steps.decide.outputs.reason }}
+    env:
+      IMAGE: ${{ inputs.image }}
+      BRANCH: ${{ inputs.ref }}
+    steps:
+      # Only this repository's own release and integration branches, never pull request code.
+      - name: Only main or develop
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          case "$REF" in main|develop) ;; *) echo "refusing to scan '$REF'"; exit 1 ;; esac
+
+      - name: Checkout ${{ inputs.ref }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.14"
+          check-latest: true
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+
+      - name: Output folders
+        run: |
+          mkdir -p "$RUNNER_TEMP/security-out" "$RUNNER_TEMP/trivy-cache"
+          echo "OUT=$RUNNER_TEMP/security-out" >> "$GITHUB_ENV"
+
+      # pip-audit and npm audit exit 1 when they find something; anything higher is a real error.
+      - name: Python packages (pip-audit, as in CI)
+        working-directory: backend
+        run: |
+          pip install -q -c constraints.txt -e ".[dev]"
+          rc=0; pip-audit --skip-editable -f json -o "$OUT/pip-audit.json" || rc=$?
+          [ "$rc" -le 1 ] || exit "$rc"
+
+      - name: Web UI packages (npm audit, as in CI)
+        working-directory: frontend
+        run: |
+          npm ci --no-audit --no-fund
+          rc=0; npm audit --omit=dev --json > "$OUT/npm-before.json" || rc=$?
+          [ "$rc" -le 1 ] || exit "$rc"
+
+      - name: Published image (Trivy, HIGH and CRITICAL)
+        run: |
+          docker run --rm -v "$OUT:/out" -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" \
+            aquasec/trivy:0.76.1@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c \
+            image --scanners vuln --severity HIGH,CRITICAL --format json --output /out/published.json \
+            --no-progress "$IMAGE"
+
+      - name: Plan (raise pins that have a fix)
+        id: plan
+        run: |
+          python3 scripts/security_updates.py plan --trivy "$OUT/published.json" \
+            --pip-audit "$OUT/pip-audit.json" --npm-audit "$OUT/npm-before.json" \
+            --constraints backend/constraints.txt --out "$OUT/plan.json" | tee -a "$GITHUB_OUTPUT"
+          git diff --stat
+
+      - name: npm audit fix
+        working-directory: frontend
+        run: |
+          if python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["npm_before"] else 1)' "$OUT/plan.json"; then
+            npm audit fix --omit=dev --no-fund || true
+            rc=0; npm audit --omit=dev --json > "$OUT/npm-after.json" || rc=$?
+            [ "$rc" -le 1 ] || exit "$rc"
+          else
+            cp "$OUT/npm-before.json" "$OUT/npm-after.json"
+          fi
+
+      # The newest base image (--pull) and Debian packages (a new WOOSARR_OS_UPDATES value), no cache.
+      - name: Build a fresh image
+        if: steps.plan.outputs.candidate == 'true'
+        run: |
+          docker build --pull -f docker/Dockerfile --build-arg "WOOSARR_OS_UPDATES=run-$GITHUB_RUN_ID" \
+            -t woosarr:candidate .
+
+      - name: Fresh image (Trivy, HIGH and CRITICAL)
+        if: steps.plan.outputs.candidate == 'true'
+        run: |
+          docker run --rm -v "$OUT:/out" -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            aquasec/trivy:0.76.1@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c \
+            image --scanners vuln --severity HIGH,CRITICAL --format json --output /out/candidate.json \
+            --no-progress woosarr:candidate
+
+      - name: Decide
+        id: decide
+        run: |
+          python3 scripts/security_updates.py decide --plan "$OUT/plan.json" \
+            --candidate "$OUT/candidate.json" --npm-after "$OUT/npm-after.json" \
+            --branch "$BRANCH" --image "$IMAGE" --out "$OUT/notes.json" --summary "$OUT/summary.md" \
+            | tee -a "$GITHUB_OUTPUT"
+          cat "$OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          git diff -- backend/constraints.txt frontend/package.json frontend/package-lock.json > "$OUT/changes.patch"
+
+      - name: Upload the result
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: security-${{ inputs.ref }}
+          path: |
+            ${{ runner.temp }}/security-out/notes.json
+            ${{ runner.temp }}/security-out/summary.md
+            ${{ runner.temp }}/security-out/changes.patch
+          if-no-files-found: error
+          retention-days: 14

@@ -40,9 +40,10 @@ class BuildInfoScriptTests(unittest.TestCase):
         for _ in range(n):
             self.git("commit", "-q", "--allow-empty", "-m", "x")
 
-    def info(self, ref):
+    def info(self, ref, **env):
+        clean = {k: v for k, v in os.environ.items() if k not in ("GITHUB_EVENT_NAME", "GITHUB_RUN_ID")}
         out = subprocess.run(["sh", str(SCRIPT)], cwd=self.repo, check=True, capture_output=True, text=True,
-                             env={**os.environ, "GITHUB_REF": ref}).stdout
+                             env={**clean, "GITHUB_REF": ref, **env}).stdout
         return dict(line.split("=", 1) for line in out.splitlines())
 
     def test_versions_by_channel(self):
@@ -62,6 +63,15 @@ class BuildInfoScriptTests(unittest.TestCase):
         self.assertEqual(self.info("refs/tags/v1.5.0")["version"], "1.5.0")
         self.assertEqual(self.info("refs/tags/v1.5.0")["channel"], "release")
         self.assertEqual(self.info("refs/heads/main")["channel"], "dev")
+
+    def test_os_updates_follow_the_commit_or_the_manual_run(self):
+        """The Dockerfile's Debian upgrade layer is rebuilt for each new commit, and for a manual or
+        security rebuild of an unchanged commit (P14-22); both jobs of one run get the same value."""
+        self.commit()
+        info = self.info("refs/heads/develop", GITHUB_EVENT_NAME="push", GITHUB_RUN_ID="7")
+        self.assertEqual(info["os_updates"], info["date"])
+        self.assertEqual(self.info("refs/heads/develop", GITHUB_EVENT_NAME="workflow_dispatch",
+                                   GITHUB_RUN_ID="42")["os_updates"], "run-42")
 
 
 class BuildTests(unittest.TestCase):

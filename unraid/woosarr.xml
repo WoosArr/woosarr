@@ -25,11 +25,11 @@
 - **Web UI on port 31337:** customizable dashboard, alerts, live logs, light/dark themes and colour-vision palettes, admin sign-in with a password or single sign-on (Okta, Entra ID, Google, ADFS, any OIDC provider).
 
 Setup: open the WebUI with the first-run setup code from the container log. Documentation: https://github.com/WoosArr/woosarr</Overview>
-  <Changes>### 1.2.3 (2026-12-08)
-Daily security updates: every day at 4 AM Central the published images and their packages are checked, and when a fresh build fixes a security problem, `latest` gets a patch release with only that fix (and `develop` is rebuilt). Image builds also refresh Debian's security updates for every new commit. Nothing else changed since 1.2.2. Update by pulling `latest` (or `1.2.3`).
+  <Changes>### 1.2.4 (2026-12-09)
+Security update with no other changes since 1.2.3: Debian package fixes in the image (libc-bin, libc6). Update by pulling `latest` (or `1.2.4`).
 
 Full changelog: https://github.com/WoosArr/woosarr/blob/main/CHANGELOG.md</Changes>
-  <Date>2026-12-08</Date>
+  <Date>2026-12-09</Date>
   <Requires>A Plex server you own (WooSarr signs in as the owner) and a Discord bot application with the Server Members Intent turned on. Seerr is optional (for /request).</Requires>
   <ExtraSearchTerms>plex discord roles libraries sharing access bot seerr overseerr jellyseerr invite</ExtraSearchTerms>
   <License>AGPL-3.0</License>

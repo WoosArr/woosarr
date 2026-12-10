@@ -326,5 +326,76 @@ class VerifyChangesTests(unittest.TestCase):
                 self.write(name, original)
 
 
+FAKE_GH = """#!/usr/bin/env bash
+# Stands in for gh: the PR's checks pass, the merge happens "on GitHub" (FAKE_MERGE, already pushed
+# to origin, not in the checkout) and pr view reports its oid.
+case "$1 $2" in
+  "pr create") echo "https://github.com/o/r/pull/1" ;;
+  "pr checks") echo '[{"name":"backend","bucket":"pass"},{"name":"frontend","bucket":"pass"},
+                      {"name":"e2e","bucket":"pass"},{"name":"secret-scan","bucket":"pass"}]' ;;
+  "pr merge") ;;
+  "pr view") echo "$FAKE_MERGE" ;;
+  api*) ;;
+esac
+"""
+
+
+@unittest.skipUnless(shutil.which("jq") and shutil.which("bash"), "needs bash and jq")
+class SecurityPrTests(unittest.TestCase):
+    """scripts/security-pr.sh prints a merge commit the checkout can tag (1.2.4's release merged its
+    pull request, then `git tag` failed with "bad object type": GitHub's merge commit wasn't fetched)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        t = Path(self.tmp.name)
+        self.env = {**os.environ, **IDENTITY}
+
+        def git(cwd, *args):
+            return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True,
+                                  env=self.env).stdout.strip()
+
+        git(t, "init", "-q", "--bare", "-b", "main", "origin.git")
+        git(t, "clone", "-q", "origin.git", "work")
+        self.work = t / "work"
+        git(self.work, "commit", "-q", "--allow-empty", "-m", "base")
+        git(self.work, "push", "-q", "origin", "HEAD:main")
+        git(self.work, "commit", "-q", "--allow-empty", "-m", "Security update 1.2.4")
+        # GitHub's merge: another clone merges and pushes main; the work checkout never sees it.
+        git(t, "clone", "-q", "origin.git", "github")
+        git(t / "github", "commit", "-q", "--allow-empty", "-m", "Merge pull request #1")
+        git(t / "github", "push", "-q", "origin", "main")
+        self.merge = git(t / "github", "rev-parse", "HEAD")
+        self.git = lambda *a: git(self.work, *a)
+        bin_dir = t / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "gh").write_text(FAKE_GH)
+        (bin_dir / "gh").chmod(0o755)
+        (t / "body.md").write_text("x")
+        self.env.update(PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", FAKE_MERGE=self.merge,
+                        GITHUB_REPOSITORY="o/r")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_script(self):
+        return subprocess.run(["bash", str(ROOT / "scripts" / "security-pr.sh"), "main", "security/v1.2.4",
+                               "Security update 1.2.4", str(Path(self.tmp.name) / "body.md")],
+                              check=False, cwd=self.work, capture_output=True, text=True, env=self.env)
+
+    def test_prints_a_merge_commit_the_checkout_can_tag(self):
+        r = self.run_script()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), self.merge)
+        self.git("tag", "-a", "v1.2.4", self.merge, "-m", "WooSarr 1.2.4")
+        self.assertEqual(self.git("rev-parse", "v1.2.4^{commit}"), self.merge)
+
+    def test_fails_if_the_merge_commit_is_not_on_the_base_branch(self):
+        self.env["FAKE_MERGE"] = "1" * 40
+        r = self.run_script()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(r.stdout, "")
+        self.assertIn("isn't on origin/main", r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

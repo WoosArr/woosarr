@@ -4,6 +4,12 @@ All notable changes. Versions follow [semver](https://semver.org); images are pu
 
 ## [Unreleased]
 
+### Changed
+- Daily security updates start at 4:17 AM Central (was 4 AM): GitHub delays scheduled runs most at the start of the hour, and the first ones started 14 hours late.
+
+### Fixed
+- A daily security update that merged its release into `main` now tags and publishes it (1.2.4 stopped at the tag and was finished by hand). If a release ever doesn't finish, the next run doesn't stack another one on it, and the issue says what's left to do.
+
 ## [1.2.4] - 2026-12-09
 
 Security update with no other changes since 1.2.3: Debian package fixes in the image (libc-bin, libc6). Update by pulling `latest` (or `1.2.4`).

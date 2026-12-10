@@ -1,6 +1,6 @@
 # Daily security updates
 
-`.github/workflows/security-updates.yml` runs every day at 4 AM Central (plan P14-22). It checks both images for security fixes and rebuilds the ones that have a fix.
+`.github/workflows/security-updates.yml` runs every day at 4:17 AM Central (plan P14-22). GitHub may start a scheduled run late, by up to hours on a busy day, or skip one; 4:17 rather than 4:00 because the start of the hour is when that's most likely. It checks both images for security fixes and rebuilds the ones that have a fix.
 
 ## What it checks
 

@@ -1,6 +1,6 @@
 name: Security updates
 
-# Daily at 4 AM Central (owner 2026-12-08, plan P14-22): scans main (the `latest` image) and develop
+# Daily at 4:17 AM Central (owner 2026-12-08, plan P14-22; 4:17 since 2026-12-09): scans main (the `latest` image) and develop
 # (the `develop` image) for security fixes and rebuilds what a fix exists for.
 #
 # What counts: HIGH or CRITICAL vulnerabilities in the image that a fresh build fixes, any pip-audit
@@ -27,10 +27,12 @@ name: Security updates
 
 on:
   schedule:
-    # GitHub's schedule is UTC. 4 AM Central is 09:00 UTC in daylight time and 10:00 UTC in standard
-    # time; the "when" job keeps the one that matches today's offset.
-    - cron: "0 9 * * *"
-    - cron: "0 10 * * *"
+    # GitHub's schedule is UTC. 4:17 AM Central is 09:17 UTC in daylight time and 10:17 UTC in
+    # standard time; the "when" job keeps the one that matches today's offset. Off the hour because
+    # GitHub delays (or drops) scheduled runs most at the start of every hour: the first runs at
+    # :00 started 14 hours late (P14-25).
+    - cron: "17 9 * * *"
+    - cron: "17 10 * * *"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -47,7 +49,7 @@ concurrency:
 
 jobs:
   when:
-    name: 4 AM Central?
+    name: 4:17 AM Central?
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -84,8 +86,8 @@ jobs:
           run=false
           if [ "$EVENT" != schedule ]; then
             run=true
-          elif { [ "$SCHEDULE" = "0 9 * * *" ] && [ "$offset" = "-0500" ]; } || \
-               { [ "$SCHEDULE" = "0 10 * * *" ] && [ "$offset" = "-0600" ]; }; then
+          elif { [ "$SCHEDULE" = "17 9 * * *" ] && [ "$offset" = "-0500" ]; } || \
+               { [ "$SCHEDULE" = "17 10 * * *" ] && [ "$offset" = "-0600" ]; }; then
             run=true
           fi
           app=false

@@ -1,6 +1,6 @@
 name: Security updates
 
-# Daily at 4 AM Central (owner 2026-12-08, plan P14-22): scans main (the `latest` image) and develop
+# Daily at 4:17 AM Central (owner 2026-12-08, plan P14-22; 4:17 since 2026-12-09): scans main (the `latest` image) and develop
 # (the `develop` image) for security fixes and rebuilds what a fix exists for.
 #
 # What counts: HIGH or CRITICAL vulnerabilities in the image that a fresh build fixes, any pip-audit
@@ -27,10 +27,12 @@ name: Security updates
 
 on:
   schedule:
-    # GitHub's schedule is UTC. 4 AM Central is 09:00 UTC in daylight time and 10:00 UTC in standard
-    # time; the "when" job keeps the one that matches today's offset.
-    - cron: "0 9 * * *"
-    - cron: "0 10 * * *"
+    # GitHub's schedule is UTC. 4:17 AM Central is 09:17 UTC in daylight time and 10:17 UTC in
+    # standard time; the "when" job keeps the one that matches today's offset. Off the hour because
+    # GitHub delays (or drops) scheduled runs most at the start of every hour: the first runs at
+    # :00 started 14 hours late (P14-25).
+    - cron: "17 9 * * *"
+    - cron: "17 10 * * *"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -47,7 +49,7 @@ concurrency:
 
 jobs:
   when:
-    name: 4 AM Central?
+    name: 4:17 AM Central?
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -84,8 +86,8 @@ jobs:
           run=false
           if [ "$EVENT" != schedule ]; then
             run=true
-          elif { [ "$SCHEDULE" = "0 9 * * *" ] && [ "$offset" = "-0500" ]; } || \
-               { [ "$SCHEDULE" = "0 10 * * *" ] && [ "$offset" = "-0600" ]; }; then
+          elif { [ "$SCHEDULE" = "17 9 * * *" ] && [ "$offset" = "-0500" ]; } || \
+               { [ "$SCHEDULE" = "17 10 * * *" ] && [ "$offset" = "-0600" ]; }; then
             run=true
           fi
           app=false
@@ -138,6 +140,7 @@ jobs:
       contents: read
     outputs:
       version: ${{ steps.release.outputs.version }}
+      problem: ${{ steps.release.outputs.problem }}
     steps:
       - name: App token
         id: app
@@ -176,6 +179,13 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           S: ${{ runner.temp }}/security
         run: |
+          # The reason a step stopped goes to the issue (report job), not just the log.
+          fail() { echo "problem=$1" >> "$GITHUB_OUTPUT"; echo "$1" >&2; exit 1; }
+          current=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' backend/woosarr/__init__.py)
+          # A release that merged but wasn't tagged must be finished first, or the next one would
+          # stack on a version that was never published.
+          git rev-parse -q --verify "refs/tags/v$current" > /dev/null \
+            || fail "main is at $current, but v$current isn't tagged (an earlier release didn't finish). Tag main's merge commit for $current as v$current, push the tag and create its GitHub release; the next run continues from there."
           if [ -s "$S/changes.patch" ]; then git apply "$S/changes.patch"; python3 scripts/security_updates.py verify-changes; fi
           python3 scripts/security_updates.py release --notes "$S/notes.json" \
             --date "$(TZ=America/Chicago date +%F)" --section-out "$S/section.md" | tee "$S/version.txt"
@@ -186,10 +196,15 @@ jobs:
           git commit -q -m "Security update $version"
           { echo "Automatic security update (security-updates.yml): a patch release from \`main\` with only these fixes. Merged when CI passes, then tagged \`v$version\`."
             echo; cat "$S/section.md"; echo; cat "$S/summary.md"; } > "$S/pr.md"
-          sha=$(bash scripts/security-pr.sh main "security/v$version" "Security update $version" "$S/pr.md")
-          git tag -a "v$version" "$sha" -m "WooSarr $version (security update)"
-          git push -q origin "v$version"
-          gh release create "v$version" --title "WooSarr $version" --notes-file "$S/section.md" --verify-tag
+          sha=$(bash scripts/security-pr.sh main "security/v$version" "Security update $version" "$S/pr.md") \
+            || fail "The pull request security/v$version into main wasn't merged (see the run log); nothing was released."
+          unfinished="security/v$version is merged into main ($sha), but"
+          git tag -a "v$version" "$sha" -m "WooSarr $version (security update)" \
+            || fail "$unfinished tagging it failed. Tag $sha as v$version, push the tag and create the GitHub release."
+          git push -q origin "v$version" \
+            || fail "$unfinished pushing the tag v$version failed. Tag $sha as v$version, push the tag and create the GitHub release."
+          gh release create "v$version" --title "WooSarr $version" --notes-file "$S/section.md" --verify-tag \
+            || fail "v$version is tagged and publishing, but creating its GitHub release failed. Create the release for v$version (notes: its CHANGELOG section)."
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Released $version (tag v$version on $sha)." >> "$GITHUB_STEP_SUMMARY"
 
@@ -294,6 +309,7 @@ jobs:
           R_SCAN_MAIN: ${{ needs.scan-main.result }}
           R_SCAN_DEVELOP: ${{ needs.scan-develop.result }}
           R_RELEASE: ${{ needs.release-main.result }}
+          RELEASE_PROBLEM: ${{ needs.release-main.outputs.problem }}
           R_DEVELOP: ${{ needs.update-develop.result }}
           MAIN_NEEDED: ${{ needs.scan-main.outputs.needed }}
           MAIN_BLOCKED: ${{ needs.scan-main.outputs.reason }}
@@ -304,8 +320,12 @@ jobs:
           add() { problems="${problems}- $1"$'\n'; }
           for pair in "scan of main:$R_SCAN_MAIN" "scan of develop:$R_SCAN_DEVELOP" \
                       "release from main:$R_RELEASE" "update of develop:$R_DEVELOP"; do
-            case "${pair##*:}" in failure|cancelled) add "The ${pair%:*} ${pair##*:}." ;; esac
+            case "${pair##*:}" in
+              failure) add "The ${pair%:*} failed." ;;
+              cancelled) add "The ${pair%:*} was cancelled." ;;
+            esac
           done
+          [ -n "$RELEASE_PROBLEM" ] && add "$RELEASE_PROBLEM"
           [ -n "$MAIN_BLOCKED" ] && add "main (latest) can't be fixed automatically: $MAIN_BLOCKED"
           [ -n "$DEVELOP_BLOCKED" ] && add "develop can't be fixed automatically: $DEVELOP_BLOCKED"
           [ -n "$APP_PROBLEM" ] && add "$APP_PROBLEM"

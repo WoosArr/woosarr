@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Daily security update (security-updates.yml, plan P14-22): push HEAD as <branch>, open a pull
 # request into <base>, wait for CI (backend, frontend, e2e, secret-scan: main requires them), merge
-# it with a merge commit and print the merge commit. If CI fails, the pull request is closed and the
-# branch deleted, so the next day's run starts clean; the failure is reported as an issue.
+# it with a merge commit, fetch <base> and print the merge commit (now in this checkout, so it can
+# be tagged). If CI fails, the pull request is closed and the branch deleted, so the next day's run
+# starts clean; the failure is reported as an issue.
 #
 #   scripts/security-pr.sh <base> <branch> <title> <body-file>
 #
@@ -57,4 +58,16 @@ for attempt in 1 2 3 4 5 6; do
   sleep 20
 done
 gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$branch" > /dev/null 2>&1 || true
-gh pr view "$url" --json mergeCommit --jq .mergeCommit.oid
+
+# GitHub made the merge commit, so this checkout doesn't have it yet: fetch <base> before the caller
+# tags it (1.2.4's tag failed with "bad object type" without this). The oid can lag the merge.
+sha=""
+for _ in 1 2 3 4 5 6; do
+  sha=$(gh pr view "$url" --json mergeCommit --jq '.mergeCommit.oid // empty')
+  [ -n "$sha" ] && break
+  sleep 10
+done
+[ -n "$sha" ] || { echo "$url is merged, but GitHub didn't report its merge commit" >&2; exit 1; }
+git fetch -q origin "$base"
+git cat-file -e "$sha^{commit}" || { echo "merge commit $sha of $url isn't on origin/$base" >&2; exit 1; }
+echo "$sha"

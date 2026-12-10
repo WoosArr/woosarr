@@ -1,4 +1,4 @@
-app_version: 1.2.3
+app_version: 1.2.4
 capabilities: []
 categories:
 - media
@@ -14,8 +14,8 @@ keywords:
 - media
 - plex
 - discord
-lib_version: 2.3.17
-lib_version_hash: b02a8040f1971a601638300b595bbd5b72f0664ba13fdf7759c212867caeed24
+lib_version: 2.3.23
+lib_version_hash: 949ebc23c5cae2ee0782dd88c4a4c7dd41de0f423a298b05806ac925954e07ce
 maintainers:
 - email: dev@truenas.com
   name: truenas

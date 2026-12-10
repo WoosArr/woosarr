@@ -40,7 +40,8 @@ It never makes a minor or major release, and never merges `develop` into `main`.
 - CI fails;
 - a merge conflict;
 - something CI would fail on that can't be fixed automatically;
-- the App below isn't set up.
+- the App below isn't set up;
+- a release that merged but wasn't tagged or released. The issue names the merge commit and what's left to do. Until that release is finished, the next runs don't start a new one on top of it.
 
 The scan installs and runs third-party packages, so it gets no secrets. The jobs that hold the App's token run only WooSarr's own scripts, git and gh. Before committing anything, they check the scan's changes: only the Python pins and the npm manifests may change, no new packages, no changed npm scripts, and every npm package must come from the npm registry.
 
@@ -82,4 +83,5 @@ Each scan's findings are in the run's summary and in the `security-main` / `secu
 ## Undo
 
 - **Undo a security release:** set the image tag to the previous version.
+- **Finish a release that merged but wasn't tagged** (as 1.2.4 needed): tag `main`'s merge commit `vX.Y.Z` (an annotated tag, as the automation makes), push the tag, then create the GitHub release *WooSarr X.Y.Z* with its CHANGELOG section as the notes. The tag publishes the images. Then merge `main` into `develop` (`python3 scripts/security_updates.py merge-main --version X.Y.Z` on a branch from `develop`, and a pull request).
 - **Stop the automation:** *Actions* → *Security updates* → **Disable workflow**, or delete the `SECURITY_APP_PRIVATE_KEY` secret. Without the secret it only scans.

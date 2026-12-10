@@ -4,6 +4,14 @@ All notable changes. Versions follow [semver](https://semver.org); images are pu
 
 ## [Unreleased]
 
+## [1.2.4] - 2026-12-09
+
+Security update with no other changes since 1.2.3: Debian package fixes in the image (libc-bin, libc6). Update by pulling `latest` (or `1.2.4`).
+
+### Security
+- Debian package libc-bin updated in the image (CVE-2026-136270; HIGH).
+- Debian package libc6 updated in the image (CVE-2026-136270; HIGH).
+
 ## [1.2.3] - 2026-12-08
 
 Daily security updates: every day at 4 AM Central the published images and their packages are checked, and when a fresh build fixes a security problem, `latest` gets a patch release with only that fix (and `develop` is rebuilt). Image builds also refresh Debian's security updates for every new commit. Nothing else changed since 1.2.2. Update by pulling `latest` (or `1.2.3`).

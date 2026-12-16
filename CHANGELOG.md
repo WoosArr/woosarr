@@ -4,6 +4,14 @@ All notable changes. Versions follow [semver](https://semver.org); images are pu
 
 ## [Unreleased]
 
+## [1.2.6] - 2026-12-16
+
+Security update with no other changes since 1.2.5: Debian package fixes in the image (login.defs, passwd). Update by pulling `latest` (or `1.2.6`).
+
+### Security
+- Debian package login.defs updated in the image (CVE-2026-150246; HIGH).
+- Debian package passwd updated in the image (CVE-2026-150246; HIGH).
+
 ## [1.2.5] - 2026-12-09
 
 Daily security update fixes: the daily security check now starts at 4:17 AM Central instead of 4 AM, and a security release it merges is now tagged and published by itself (1.2.4 had to be finished by hand). Nothing in the app changed since 1.2.4. Update by pulling `latest` (or `1.2.5`).

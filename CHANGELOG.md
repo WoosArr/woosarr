@@ -4,6 +4,9 @@ All notable changes. Versions follow [semver](https://semver.org); images are pu
 
 ## [Unreleased]
 
+### Security
+- Development tooling: Vite 8.3.7 (CVE-2026-140097, GHSA-p4f5-76q4-ffq7, critical: a network-exposed Vite development server allowed remote code execution). Vite only builds the web UI; the published images contain the built files, not Vite, and were never affected.
+
 ## [1.2.6] - 2026-12-16
 
 Security update with no other changes since 1.2.5: Debian package fixes in the image (login.defs, passwd). Update by pulling `latest` (or `1.2.6`).

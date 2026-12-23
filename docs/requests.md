@@ -39,7 +39,7 @@ Public needs a channel. The bot needs **View Channels, Send Messages, Embed Link
 | Setting | Default | Meaning |
 |---------|---------|---------|
 | **Command name** | `request` | 1–32 characters: lowercase letters, numbers, `-`, `_`. Can't be `link`, `unlink`, `invite` or `help` (WooSarr's other commands). See *Another bot already has /request*. |
-| **All linked members** | on | Off = only members with one of the ticked roles. Admins (*Settings → Linking → Admin roles*; by default Manage Server or Administrator) can always request. |
+| **All linked members** | on | Off = only members with one of the roles you add (type part of a role's name and pick it). Admins (*Settings → Linking → Admin roles*; by default Manage Server or Administrator) can always request. |
 | **Verified links only** | on | Only members whose link is verified (Sign in with Plex) may request. A username-only `/link` is a claim anyone could make, and requests are made as that Plex account's Seerr user. |
 | **Create missing Seerr users** | on | If the member's Plex account has no Seerr user yet, WooSarr imports it (`POST /api/v1/user/import-from-plex` with that Plex id). Seerr gives it its **default permissions** (Seerr → Settings → Users). Off = the member is told to ask an admin. |
 | **Notify members** | on | DM status changes. |
@@ -52,7 +52,7 @@ A member always needs a link: requests are made as their Seerr user, which is fo
 If Seerr has a separate 4K Radarr or Sonarr, members you choose can request the 4K copy from the same card.
 
 1. **In Seerr:** *Settings → Services*, edit the 4K Radarr (movies) or Sonarr (shows) and tick **4K Server** and **Default 4K Server**. Give the members' Seerr users the **Request 4K** permission (the user's *Permissions*, or *Settings → Users → Default Permissions* for everyone new). Seerr checks it on every 4K request.
-2. **In WooSarr:** tick **Allow 4K requests**, then the roles that may request **Movies in 4K** and the roles that may request **Shows in 4K**. The two lists are separate, so a role can get 4K movies, 4K shows or both. Discord admins always may. With no role ticked in a list, only admins get the 4K button for that type.
+2. **In WooSarr:** tick **Allow 4K requests**, then add the roles that may request **Movies in 4K** and the roles that may request **Shows in 4K** (type part of a role's name and pick it; × removes one). The two lists are separate, so a role can get 4K movies, 4K shows or both. Discord admins always may. With no role in a list, only admins get the 4K button for that type.
 
 What members with a 4K role see:
 

@@ -332,6 +332,33 @@ td .row { gap: 4px; }
 .chooser { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px; }
 .chooser .check { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 6px 10px; background: var(--surface); }
 .chooser .check:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+/* Role field like an email "To:" line (RoleInput.tsx): chips, then a text box that suggests roles. */
+.role-input {
+  position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 4px;
+  border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface);
+  padding: 4px 6px; cursor: text; max-width: 640px;
+}
+.role-input:focus-within { outline: 2px solid var(--focus); outline-offset: 0; }
+.role-input.disabled { opacity: 0.5; cursor: default; }
+.role-input-chips { display: contents; list-style: none; margin: 0; padding: 0; }
+.role-input-chip { font-size: 0.85rem; padding: 2px 4px 2px 8px; color: var(--text); }
+.role-input-remove {
+  font: inherit; font-size: 1rem; line-height: 1; border: 0; background: none; color: var(--text-muted);
+  cursor: pointer; padding: 0 4px; border-radius: 4px;
+}
+.role-input-remove:hover, .role-input-remove:focus-visible { color: var(--text); background: var(--border); }
+.role-input input[role="combobox"] {
+  flex: 1 1 140px; min-width: 120px; border: 0; margin: 0; padding: 4px; background: transparent; width: auto;
+}
+.role-input input[role="combobox"]:focus-visible { outline: none; }
+.role-input-list {
+  position: absolute; left: -1px; right: -1px; top: calc(100% + 4px); z-index: 30; margin: 0; padding: 4px;
+  list-style: none; max-height: 240px; overflow-y: auto; background: var(--surface);
+  border: 1px solid var(--border); border-radius: var(--radius-sm); box-shadow: var(--shadow);
+}
+.role-input-list [role="option"] { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 4px; cursor: pointer; }
+.role-input-list [role="option"].active { background: var(--accent-soft); color: var(--accent-strong); }
+.role-input-none { padding: 6px 8px; }
 .secret-box { font-family: var(--mono); padding: 10px; border-radius: var(--radius-sm); background: var(--surface-2); border: 1px dashed var(--accent); word-break: break-all; }
 .steps { counter-reset: step; list-style: none; padding: 0; margin: 0; }
 .steps li { counter-increment: step; padding-left: 36px; position: relative; margin-bottom: 12px; }

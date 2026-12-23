@@ -10,6 +10,7 @@ import { useDiscordFeatures } from "../features";
 import SsoSettings from "./Sso";
 import ConfigTransfer from "./ConfigTransfer";
 import { RequestSettings } from "./Requests";
+import { RoleInput } from "../RoleInput";
 import { ImpactList, type UserChange } from "../Impact";
 
 const TABS = [
@@ -87,9 +88,9 @@ function SaveRow({ dirty, onSave, onDiscard }: { dirty: boolean; onSave: () => v
   );
 }
 
-/** Roles to tick; with onAll, also an "All members" switch that overrides them. */
-function RolePicker({ legend, hint, all = false, allHint, roles, value, onAll, onChange }: {
-  legend: ReactNode; hint: ReactNode; all?: boolean; allHint?: string; roles: RoleOut[]; value: string[];
+/** Roles to pick (RoleInput); with onAll, also an "All members" switch that overrides them. */
+function RolePicker({ legend, label, hint, all = false, allHint, roles, value, onAll, onChange }: {
+  legend: ReactNode; label: string; hint: ReactNode; all?: boolean; allHint?: string; roles: RoleOut[]; value: string[];
   onAll?: (x: boolean) => void; onChange: (ids: string[]) => void;
 }) {
   return (
@@ -102,17 +103,7 @@ function RolePicker({ legend, hint, all = false, allHint, roles, value, onAll, o
           <span><strong>All members</strong> <span className="muted small">— {allHint}</span></span>
         </label>
       ) : null}
-      <div className="chooser" style={all ? { opacity: 0.5 } : undefined} aria-disabled={all}>
-        {roles.filter((r) => !r.managed && !r.deleted).map((r) => {
-          const on = value.includes(r.role_id);
-          return (
-            <label key={r.role_id} className="check">
-              <input type="checkbox" checked={on} onChange={() => onChange(on ? value.filter((x) => x !== r.role_id) : [...value, r.role_id])} />
-              <span>{r.name}</span>
-            </label>
-          );
-        })}
-      </div>
+      <RoleInput label={label} roles={roles} value={value} onChange={onChange} disabled={all} />
     </fieldset>
   );
 }
@@ -231,7 +222,7 @@ function Linking() {
   return (
     <div className="card settings" style={{ maxWidth: 720 }}>
       <RolePicker
-        legend="Admin roles"
+        legend="Admin roles" label="Admin roles"
         hint={<>Members who count as admins in Discord: they can <code>/link</code> and <code>/invite</code> other members
           (verified), and request without a request role. The server owner always counts.
           None selected = the server owner and anyone whose roles grant <strong>Manage Server</strong> or <strong>Administrator</strong>;
@@ -239,13 +230,13 @@ function Linking() {
         roles={roles.data ?? []} value={v.admin_role_ids ?? []}
         onChange={(ids) => f.set({ admin_role_ids: ids })} />
       <RolePicker
-        legend={<>Who may link by typing a Plex username (unverified)</>}
+        legend={<>Who may link by typing a Plex username (unverified)</>} label="Roles allowed to link by typing a Plex username"
         hint={<>Members without one of these roles only see <strong>Sign in with Plex</strong> in <code>/link</code>, which verifies their account. None selected = nobody can link by username.</>}
         all={v.username_link_all_members ?? true} allHint="anyone in the Discord server" roles={roles.data ?? []}
         value={v.username_link_role_ids ?? []}
         onAll={(x) => f.set({ username_link_all_members: x })} onChange={(ids) => f.set({ username_link_role_ids: ids })} />
       <RolePicker
-        legend="Plex Invites"
+        legend="Plex Invites" label="Roles allowed to /invite"
         hint={<>Members with one of these roles can <code>/invite</code> their own Plex account; their roles decide the libraries.
           Admins (above) can always invite, for any member. None selected = admins only.</>}
         all={!!v.invite_all_members} allHint="anyone in the Discord server" roles={roles.data ?? []}

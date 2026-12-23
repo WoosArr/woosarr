@@ -4,6 +4,9 @@ All notable changes. Versions follow [semver](https://semver.org); images are pu
 
 ## [Unreleased]
 
+### Changed
+- Role lists in Settings (admin roles, linking by username, Plex Invites, who may request, 4K movies and shows) are now a compact field like an email's "To:" line: type part of a role's name and pick it, and × (or Backspace) removes one. The grids of checkboxes took a lot of room on servers with many roles.
+
 ### Added
 - 4K requests: members with a role you choose (Settings → Requests → 4K requests; movies and shows have separate role lists) get a **Request in 4K** button on the request card, which sends the request to Seerr's 4K Radarr or Sonarr. The card shows the title's 4K status, the season menu says which seasons are missing in 4K, and replies, DMs and public posts say "in 4K". Members without the role never see it. Off by default; it needs a default 4K server in Seerr and Seerr's own *Request 4K* permission. The Requests page marks 4K requests, and the Integrations page shows which 4K servers Seerr has.
 

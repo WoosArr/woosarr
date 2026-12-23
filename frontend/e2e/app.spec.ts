@@ -36,6 +36,20 @@ async function saveLayout(page: Page) {
   ]);
 }
 
+/** Add a role to a role field (RoleInput): type part of its name, pick it from the suggestions. */
+async function pickRole(page: Page, field: string, typed: string, name: string) {
+  const box = page.getByRole("combobox", { name: field, exact: true });
+  await box.click();
+  await box.fill(typed);
+  await page.getByRole("listbox", { name: `${field}: suggestions` }).getByRole("option", { name, exact: true }).click();
+}
+
+/** The roles chosen in a role field, as shown on its chips. */
+async function chosen(page: Page, field: string): Promise<string[]> {
+  return (await page.getByRole("list", { name: `${field}: chosen` }).getByRole("listitem").allTextContents())
+    .map((t) => t.replace(/×$/, "").trim());
+}
+
 /** The signed-in session's CSRF token, for writes made with page.request. */
 async function csrf(page: Page): Promise<string> {
   return (await (await page.request.get("/api/v1/auth/status")).json()).csrf_token as string;
@@ -255,7 +269,7 @@ test("settings tabs: username linking limited to a role", async ({ page }) => {
   await page.goto("/settings?tab=linking");
   const picker = page.getByRole("group", { name: /link by typing a Plex username/ });
   await picker.getByRole("checkbox", { name: /All members/ }).uncheck();
-  await picker.getByRole("checkbox").nth(1).check();
+  await pickRole(page, "Roles allowed to link by typing a Plex username", "fan", "Series Fans");
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText("Settings saved.")).toBeVisible();
   const saved = await (await page.request.get("/api/v1/settings")).json();
@@ -267,12 +281,12 @@ test("settings tabs: username linking limited to a role", async ({ page }) => {
   expect(legends.slice(0, 3)).toEqual(["Admin roles", "Who may link by typing a Plex username (unverified)", "Plex Invites"]);
   const admins = page.getByRole("group", { name: "Admin roles" });
   await expect(admins.getByRole("checkbox", { name: /All members/ })).toHaveCount(0);
-  await expect(admins.getByRole("checkbox").first()).not.toBeChecked();  // none by default: Discord permissions decide
-  await admins.getByRole("checkbox").first().check();
+  expect(await chosen(page, "Admin roles")).toEqual([]);  // none by default: Discord permissions decide
+  await pickRole(page, "Admin roles", "mod", "Moderators");
   await page.getByRole("button", { name: "Save" }).click();
   // Wait for the saved value: the "Settings saved." toast from the save above may still be showing.
   await expect.poll(async () => (await (await page.request.get("/api/v1/settings")).json()).admin_role_ids).toHaveLength(1);
-  await admins.getByRole("checkbox").first().uncheck();
+  await admins.getByRole("button", { name: "Remove Moderators" }).click();
   await page.getByRole("button", { name: "Save" }).click();
   await expect.poll(async () => (await (await page.request.get("/api/v1/settings")).json()).admin_role_ids).toEqual([]);
   await expect(page.getByLabel("When a member unlinks themselves")).toBeVisible();
@@ -463,25 +477,42 @@ test("4K requests: off by default, then allowed for chosen roles, movies and sho
   await login(page);
   await page.goto("/settings?tab=requests");
   const allow = page.getByLabel("Allow 4K requests");
-  const movies = page.getByRole("group", { name: "Roles allowed to request movies in 4K" });
-  const shows = page.getByRole("group", { name: "Roles allowed to request shows in 4K" });
+  const movies = page.getByRole("combobox", { name: "Roles allowed to request movies in 4K" });
+  const shows = page.getByRole("combobox", { name: "Roles allowed to request shows in 4K" });
   await expect(allow).not.toBeChecked();
-  await expect(movies.getByLabel("Supporters")).toBeDisabled();
-  await expect(shows.getByLabel("Supporters")).toBeDisabled();
+  await expect(movies).toBeDisabled();
+  await expect(shows).toBeDisabled();
   await allow.check();
-  await expect(page.getByText("No roles ticked: only Discord admins get the 4K button for movies.")).toBeVisible();
-  await expect(page.getByText("No roles ticked: only Discord admins get the 4K button for shows.")).toBeVisible();
-  await movies.getByLabel("Supporters").check();
-  await shows.getByLabel("Series Fans").check();
-  await expect(page.getByText("No roles ticked")).toHaveCount(0);
+  await expect(page.getByText("No roles chosen: only Discord admins get the 4K button for movies.")).toBeVisible();
+  await expect(page.getByText("No roles chosen: only Discord admins get the 4K button for shows.")).toBeVisible();
+  // Keyboard: typing narrows the suggestions, arrows and Enter pick, Backspace removes the last chip.
+  await movies.click();
+  await movies.fill("s");
+  const suggestions = page.getByRole("listbox", { name: "Roles allowed to request movies in 4K: suggestions" });
+  await expect(suggestions.getByRole("option")).toHaveText(["Series Fans", "Supporters", "Moderators"]);
+  await movies.press("ArrowDown");
+  await movies.press("Enter");
+  expect(await chosen(page, "Roles allowed to request movies in 4K")).toEqual(["Supporters"]);
+  await expect(movies).toHaveValue("");
+  await movies.fill("anime");
+  await movies.press("Enter");
+  expect(await chosen(page, "Roles allowed to request movies in 4K")).toEqual(["Supporters", "Anime Club"]);
+  await movies.press("Backspace");
+  expect(await chosen(page, "Roles allowed to request movies in 4K")).toEqual(["Supporters"]);
+  await movies.fill("zzz");
+  await expect(suggestions.getByText("No role matches")).toBeVisible();
+  await movies.press("Escape");
+  await expect(suggestions).toHaveCount(0);
+  await movies.fill("");
+  await movies.press("Escape");  // an open list covers the field below it, as dropdowns do
+  await pickRole(page, "Roles allowed to request shows in 4K", "series", "Series Fans");
+  await expect(page.getByText("No roles chosen")).toHaveCount(0);
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText("Settings saved.")).toBeVisible();
   await page.reload();
   await expect(page.getByLabel("Allow 4K requests")).toBeChecked();
-  await expect(movies.getByLabel("Supporters")).toBeChecked();
-  await expect(movies.getByLabel("Series Fans")).not.toBeChecked();
-  await expect(shows.getByLabel("Series Fans")).toBeChecked();
-  await expect(shows.getByLabel("Supporters")).not.toBeChecked();
+  expect(await chosen(page, "Roles allowed to request movies in 4K")).toEqual(["Supporters"]);
+  expect(await chosen(page, "Roles allowed to request shows in 4K")).toEqual(["Series Fans"]);
   const saved = await (await page.request.get("/api/v1/settings")).json();
   expect(saved.request_4k).toBe(true);
   expect(saved.request_4k_movie_role_ids).toEqual(["1184392411049463868"]);

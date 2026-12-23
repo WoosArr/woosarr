@@ -52,7 +52,7 @@ A member always needs a link: requests are made as their Seerr user, which is fo
 If Seerr has a separate 4K Radarr or Sonarr, members you choose can request the 4K copy from the same card.
 
 1. **In Seerr:** *Settings → Services*, edit the 4K Radarr (movies) or Sonarr (shows) and tick **4K Server** and **Default 4K Server**. Give the members' Seerr users the **Request 4K** permission (the user's *Permissions*, or *Settings → Users → Default Permissions* for everyone new). Seerr checks it on every 4K request.
-2. **In WooSarr:** tick **Allow 4K requests** and the roles that may use it. Discord admins always may. With no role ticked, only admins get it.
+2. **In WooSarr:** tick **Allow 4K requests**, then the roles that may request **Movies in 4K** and the roles that may request **Shows in 4K**. The two lists are separate, so a role can get 4K movies, 4K shows or both. Discord admins always may. With no role ticked in a list, only admins get the 4K button for that type.
 
 What members with a 4K role see:
 
@@ -60,7 +60,7 @@ What members with a 4K role see:
 - For shows, the season menu lists every season missing in either quality; a season missing in only one says so ("only missing in 4K"). Each button counts and sends only the picked seasons still missing in its quality (`Request 1 season`, `Request 2 seasons in 4K`). Leaving the menu empty requests every missing season in that quality.
 - The confirmation, the DMs and the public post say "in 4K" ("Your 4K request for **Dune** (2021) is available on Plex.").
 
-Members without a 4K role never see the button or the 4K line, so they can't ask for it. The button only appears for movies or shows when Seerr has a default 4K server for that type (WooSarr asks Seerr every 10 minutes); the Integrations page and Settings → Requests show which. The regular copy and the 4K copy are separate requests in Seerr: a movie can be requested in 4K while the regular copy is already on Plex, and the other way round. The Requests page marks 4K requests with a **4K** badge.
+Members without the 4K role for a type never see the button or the 4K line for it (a member with only a *Shows in 4K* role sees it on shows, not on movies), so they can't ask for it. The button only appears for movies or shows when Seerr has a default 4K server for that type (WooSarr asks Seerr every 10 minutes); the Integrations page and Settings → Requests show which. The regular copy and the 4K copy are separate requests in Seerr: a movie can be requested in 4K while the regular copy is already on Plex, and the other way round. The Requests page marks 4K requests with a **4K** badge.
 
 
 

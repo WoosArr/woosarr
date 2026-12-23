@@ -251,6 +251,30 @@ function SeerrForm({ current, onDone, onCancel }: { current: SeerrStatus; onDone
 
 // ---------------------------------------------------------------- Settings tab
 
+/** One list of role checkboxes for a 4K media type, with what an empty list means. */
+function RoleChecks({ title, roles, value, disabled, noServer, onChange }: {
+  title: string; roles: RoleOut[]; value: string[]; disabled: boolean; noServer?: string | null; onChange: (ids: string[]) => void;
+}) {
+  return (
+    <div style={{ marginBottom: 8 }}>
+      <div className="small" style={{ fontWeight: 600, margin: "4px 0" }}>{title}</div>
+      <div className="chooser" role="group" style={disabled ? { opacity: 0.5 } : undefined} aria-disabled={disabled} aria-label={`Roles allowed to request ${title.toLowerCase()}`}>
+        {roles.map((r) => {
+          const on = value.includes(r.role_id);
+          return (
+            <label key={r.role_id} className="check">
+              <input type="checkbox" disabled={disabled} checked={on} onChange={() => onChange(on ? value.filter((x) => x !== r.role_id) : [...value, r.role_id])} />
+              <span>{r.name}</span>
+            </label>
+          );
+        })}
+      </div>
+      {!disabled && !value.length ? <span className="hint small muted">No roles ticked: only Discord admins get the 4K button for {title.replace(" in 4K", "").toLowerCase()}.</span> : null}
+      {!disabled && noServer ? <span className="hint small muted" style={{ display: "block" }}>{noServer}</span> : null}
+    </div>
+  );
+}
+
 const NAME = /^[a-z0-9_-]{1,32}$/;
 const RESERVED = ["link", "unlink", "invite", "help"];
 
@@ -293,7 +317,9 @@ export function RequestSettings() {
     }
   };
   const current = v.request_role_ids ?? [];
-  const current4k = v.request_4k_role_ids ?? [];
+  const movies4k = v.request_4k_movie_role_ids ?? [];
+  const shows4k = v.request_4k_tv_role_ids ?? [];
+  const pickable = (roles.data ?? []).filter((r) => !r.managed && !r.deleted);
   const noServer = seerr.data?.configured && seerr.data.movie_4k === false && seerr.data.tv_4k === false;
   return (
     <div className="card settings" style={{ maxWidth: 720 }}>
@@ -329,8 +355,8 @@ export function RequestSettings() {
       <fieldset className="plain">
         <legend className="small" style={{ fontWeight: 600 }}>4K requests</legend>
         <span className="hint small muted" style={{ display: "block", marginBottom: 6 }}>
-          Members with one of these roles get a <strong>Request in 4K</strong> button, which sends the request to Seerr's 4K Radarr or Sonarr.
-          Members without them never see it. Discord admins always get it.
+          Members with one of these roles get a <strong>Request in 4K</strong> button, which sends the request to Seerr's 4K Radarr (movies) or Sonarr (shows).
+          Movies and shows have their own roles; members without the role for a type never see the button for it. Discord admins always get it.
           Seerr's own <strong>Request 4K</strong> permission still has to allow the member's Seerr user (in Seerr: the user's Permissions, or Settings → Users → Default Permissions).
           {seerr.data?.configured ? <> Seerr has a 4K server for: <strong>{fourK(seerr.data.movie_4k, seerr.data.tv_4k)}</strong>.</> : null}
         </span>
@@ -344,18 +370,8 @@ export function RequestSettings() {
           <input type="checkbox" checked={!!v.request_4k} onChange={(e) => set({ request_4k: e.target.checked })} />
           <span><strong>Allow 4K requests</strong></span>
         </label>
-        <div className="chooser" role="group" style={!v.request_4k ? { opacity: 0.5 } : undefined} aria-disabled={!v.request_4k} aria-label="Roles allowed to request in 4K">
-          {(roles.data ?? []).filter((r) => !r.managed && !r.deleted).map((r) => {
-            const on = current4k.includes(r.role_id);
-            return (
-              <label key={r.role_id} className="check">
-                <input type="checkbox" disabled={!v.request_4k} checked={on} onChange={() => set({ request_4k_role_ids: on ? current4k.filter((x) => x !== r.role_id) : [...current4k, r.role_id] })} />
-                <span>{r.name}</span>
-              </label>
-            );
-          })}
-        </div>
-        {v.request_4k && !current4k.length ? <span className="hint small muted">No roles ticked: only Discord admins get the 4K button.</span> : null}
+        <RoleChecks title="Movies in 4K" roles={pickable} value={movies4k} disabled={!v.request_4k} noServer={seerr.data?.configured && seerr.data.movie_4k === false ? "Seerr has no default 4K Radarr, so nobody gets the button for movies yet." : null} onChange={(ids) => set({ request_4k_movie_role_ids: ids })} />
+        <RoleChecks title="Shows in 4K" roles={pickable} value={shows4k} disabled={!v.request_4k} noServer={seerr.data?.configured && seerr.data.tv_4k === false ? "Seerr has no default 4K Sonarr, so nobody gets the button for shows yet." : null} onChange={(ids) => set({ request_4k_tv_role_ids: ids })} />
       </fieldset>
       <fieldset className="plain">
         <legend className="small" style={{ fontWeight: 600 }}>Visibility</legend>

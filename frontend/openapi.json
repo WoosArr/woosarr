@@ -503,12 +503,20 @@
             "title": "Request 4K",
             "type": "boolean"
           },
-          "request_4k_role_ids": {
+          "request_4k_movie_role_ids": {
             "items": {
               "type": "string"
             },
             "maxItems": 50,
-            "title": "Request 4K Role Ids",
+            "title": "Request 4K Movie Role Ids",
+            "type": "array"
+          },
+          "request_4k_tv_role_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Request 4K Tv Role Ids",
             "type": "array"
           },
           "request_all_members": {

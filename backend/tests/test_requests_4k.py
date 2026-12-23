@@ -28,7 +28,7 @@ class FourKBase(Base):
         self.seerr.add_user(plex_id=13, email="carol@x", plex_username="carol")
         with self.db.session() as s:
             s.get(DiscordMember, "501").role_ids = ["900", UHD]  # alice has the 4K role, carol doesn't
-        self.settings(request_4k=True, request_4k_role_ids=[UHD])
+        self.settings(request_4k=True, request_4k_movie_role_ids=[UHD], request_4k_tv_role_ids=[UHD])
 
     def run_async(self, coro):
         return asyncio.run(coro)
@@ -73,9 +73,9 @@ class ClientTests(FourKBase):
 
 
 class WhoMayTests(FourKBase):
-    def may(self, uid, admin=False):
+    def may(self, uid, admin=False, media_type="movie"):
         with self.db.session() as s:
-            return self.svc.may_request_4k(s, uid, admin)
+            return self.svc.may_request_4k(s, uid, admin, media_type)
 
     def test_4k_roles_and_admins(self):
         self.assertTrue(self.may("501"))
@@ -90,9 +90,36 @@ class WhoMayTests(FourKBase):
         self.settings(request_4k=False)
         self.assertFalse(self.may("501"))
         self.assertFalse(self.may("501", admin=True))
-        self.settings(request_4k=True, request_4k_role_ids=[])
+        self.settings(request_4k=True, request_4k_movie_role_ids=[], request_4k_tv_role_ids=[])
         self.assertFalse(self.may("501"))  # on with no roles: admins only
         self.assertTrue(self.may("501", admin=True))
+
+    def test_movies_and_shows_have_their_own_roles(self):
+        movies, shows = "920", "930"
+        with self.db.session() as s:
+            s.get(DiscordMember, "501").role_ids = [movies]
+            s.get(DiscordMember, "503").role_ids = [shows]
+        self.settings(request_4k_movie_role_ids=[movies], request_4k_tv_role_ids=[shows])
+        self.assertEqual((self.may("501", media_type="movie"), self.may("501", media_type="tv")), (True, False))
+        self.assertEqual((self.may("503", media_type="movie"), self.may("503", media_type="tv")), (False, True))
+        self.assertEqual((self.svc.offers_4k("501", False, "movie"), self.svc.offers_4k("501", False, "tv")),
+                         (True, False))
+        shows_only = self.svc.submit("501", False, "tv", 1396, four_k=True)
+        self.assertEqual(shows_only.message, "Your Discord roles don't allow 4K show requests.")
+        self.assertTrue(self.svc.submit("503", False, "tv", 1396, four_k=True).ok)
+
+    def test_the_single_role_list_of_the_first_build_becomes_both_lists(self):
+        from woosarr.core import app_settings
+        from woosarr.db.models import Setting
+        with self.db.session() as s:  # stored by the first 4K build (one list for both types)
+            doc = {k: v for k, v in app_settings.load(s).model_dump().items()
+                   if k not in ("request_4k_movie_role_ids", "request_4k_tv_role_ids")}
+            s.get(Setting, app_settings.KEY).value = doc | {"request_4k_role_ids": [UHD, "940"]}
+        with self.db.session() as s:
+            st = app_settings.load(s)
+        self.assertEqual((st.request_4k_movie_role_ids, st.request_4k_tv_role_ids), ([UHD, "940"], [UHD, "940"]))
+        self.assertNotIn("request_4k_role_ids", st.model_dump())
+        self.assertTrue(self.may("501", media_type="tv"))
 
     def test_offered_only_for_types_seerr_has_a_4k_server_for(self):
         self.assertTrue(self.svc.offers_4k("501", False, "movie"))
@@ -128,7 +155,7 @@ class SubmitTests(FourKBase):
 
     def test_refused_without_the_4k_role_or_seerrs_4k_server_or_permission(self):
         denied = self.svc.submit("503", False, "movie", 27205, four_k=True)
-        self.assertEqual((denied.ok, denied.message), (False, "Your Discord roles don't allow 4K requests."))
+        self.assertEqual((denied.ok, denied.message), (False, "Your Discord roles don't allow 4K movie requests."))
         with self.db.session() as s:
             entry = s.scalar(select(AuditLog).where(AuditLog.action == "request_denied"))
             self.assertEqual((entry.target_id, entry.details["is4k"]), ("503", True))
@@ -269,8 +296,10 @@ class ApiTests(unittest.TestCase):
         st = self.c.put("/api/v1/requests/seerr", json={"url": URL, "api_key": KEY}).json()
         self.assertEqual((st["movie_4k"], st["tv_4k"]), (True, False))
         settings = self.c.get("/api/v1/settings").json()
-        self.assertEqual((settings["request_4k"], settings["request_4k_role_ids"]), (False, []))  # off by default
-        r = self.c.patch("/api/v1/settings", json={"request_4k": True, "request_4k_role_ids": [UHD]})
+        self.assertEqual((settings["request_4k"], settings["request_4k_movie_role_ids"],
+                          settings["request_4k_tv_role_ids"]), (False, [], []))  # off by default
+        r = self.c.patch("/api/v1/settings", json={"request_4k": True, "request_4k_movie_role_ids": [UHD]})
         self.assertEqual(r.status_code, 200, r.text)
-        self.assertEqual((r.json()["request_4k"], r.json()["request_4k_role_ids"]), (True, [UHD]))
+        self.assertEqual((r.json()["request_4k"], r.json()["request_4k_movie_role_ids"],
+                          r.json()["request_4k_tv_role_ids"]), (True, [UHD], []))
         self.assertEqual(self.c.get("/api/v1/requests").json(), [])

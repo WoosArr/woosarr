@@ -8,8 +8,9 @@ who may use the command (linked, verified, roles) and tells members when a
 request changes status.
 
 4K requests (P13-11) go to Seerr's 4K Radarr/Sonarr (`is4k`). WooSarr offers them to members
-with one of the 4K roles (Settings -> Requests) and Discord admins, for the media types Seerr has
-a default 4K server for; Seerr's own 4K permission still applies.
+with one of the 4K roles for that type (movies and shows have their own, Settings -> Requests) and
+Discord admins, for the media types Seerr has a default 4K server for; Seerr's own 4K permission
+still applies.
 
 Every DB call takes a Session; Seerr calls are synchronous (worker threads).
 """
@@ -231,15 +232,17 @@ class RequestService:
         return plex
 
     @staticmethod
-    def may_request_4k(session: Session, discord_user_id: str, is_admin: bool) -> bool:
-        """WooSarr's 4K check (no Seerr calls): 4K requests on, and the member is an admin or has a 4K role."""
+    def may_request_4k(session: Session, discord_user_id: str, is_admin: bool, media_type: str) -> bool:
+        """WooSarr's 4K check (no Seerr calls): 4K requests on, and the member is an admin or has one of
+        the 4K roles for that media type (movie: request_4k_movie_role_ids, tv: request_4k_tv_role_ids)."""
         settings = app_settings.load(session)
         if not settings.request_4k:
             return False
         if is_admin:
             return True
+        roles = settings.request_4k_movie_role_ids if media_type == "movie" else settings.request_4k_tv_role_ids
         member = session.get(DiscordMember, discord_user_id)
-        return bool(member and member.in_guild and set(settings.request_4k_role_ids) & set(member.role_ids or ()))
+        return bool(member and member.in_guild and set(roles) & set(member.role_ids or ()))
 
     def four_k_servers(self) -> dict[str, bool]:
         """{"movie": bool, "tv": bool}: whether Seerr has a default 4K server for that type (cached
@@ -266,7 +269,7 @@ class RequestService:
     def offers_4k(self, discord_user_id: str, is_admin: bool, media_type: str) -> bool:
         """Whether the member gets the 4K button for this media type."""
         with self._db.session() as s:
-            if not self.may_request_4k(s, discord_user_id, is_admin):
+            if not self.may_request_4k(s, discord_user_id, is_admin, media_type):
                 return False
         return bool(self.four_k_servers().get(media_type))
 
@@ -381,8 +384,9 @@ class RequestService:
         with self._db.session() as s:
             try:
                 client, who = self.requester(s, discord_user_id, is_admin)
-                if four_k and not self.may_request_4k(s, discord_user_id, is_admin):
-                    raise RequestDenied("Your Discord roles don't allow 4K requests.")
+                if four_k and not self.may_request_4k(s, discord_user_id, is_admin, media_type):
+                    raise RequestDenied(f"Your Discord roles don't allow 4K {'movie' if media_type == 'movie' else 'show'} "
+                                        "requests.")
             except RequestDenied as exc:
                 audit.record(s, actor, "request_denied", "discord_user", discord_user_id, reason=str(exc),
                              media_type=media_type, tmdb_id=tmdb_id, is4k=four_k)

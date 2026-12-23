@@ -292,6 +292,18 @@ class ImportTests(unittest.TestCase):
             self.assertEqual(kv.get(s, "seerr.config"), {"url": "http://seerr:5055", "version": "2.0.0", "admin": "boss"})
         self.assertEqual(self.c.get("/api/v1/requests/seerr").status_code, 200)
 
+    def test_settings_renamed_since_the_export_come_across(self):
+        doc = json.loads(json.dumps(self.doc))
+        app = doc["parts"]["settings"]["app"]
+        for k in ("request_4k_movie_role_ids", "request_4k_tv_role_ids"):
+            app.pop(k, None)
+        app["request_4k_role_ids"] = ["801"]  # the first 4K build had one list for movies and shows
+        r = self.c.post("/api/v1/config/import", json={"file": doc, "parts": ["settings"]})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertNotIn("left out", r.text)
+        st = self.c.get("/api/v1/settings").json()
+        self.assertEqual((st["request_4k_movie_role_ids"], st["request_4k_tv_role_ids"]), (["801"], ["801"]))
+
     def test_read_only_keys_and_anonymous_callers_cannot_import(self):
         key = self.c.post("/api/v1/api-keys", json={"name": "diag", "scope": "read"}).json()["key"]
         reader = self.h.new_client()

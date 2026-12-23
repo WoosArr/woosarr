@@ -17,6 +17,7 @@ Members request movies and TV shows from Discord with a slash command (default *
 - **Paste a link instead of typing** (easiest on a phone): open the title in the IMDb or TMDB app or website (or TVDB), tap **Share → Copy link**, and paste it after `/request`. The title's card opens straight away. Links to other sites (Letterboxd, YouTube, Netflix, …), and IMDb or TMDB pages that aren't a title (actors, lists) are refused with a note on what works. TVDB links usually name the show (`thetvdb.com/series/the-killing-2011`) instead of giving its number, so WooSarr reads TVDB's public page for that name (`https://www.thetvdb.com/series/<name>`, built from the name, never the pasted link; no redirects followed) and opens the title it links on TMDB (or IMDb, or by its TVDB id); each page is read about once a day. If TVDB is slow or unreachable, it searches for the name and year among shows (or movies, for `/movies/` links) instead: the card opens when exactly one title fits, otherwise the member picks from the list. Other links are only read, never opened. Log lines `woosarr.tvdb` say what each page resolved to. Also accepted: `tt1375666`, `imdb:tt1375666`, `tmdb:27205`, `tvdb:81189`.
 - A private card with poster, overview, type and status. The title links to TMDB, and link buttons open TMDB, TVDB (shows) and IMDb; link buttons open the browser and never send a request. Shows get a season menu: leave it empty for every season that isn't on Plex yet, or pick seasons. Specials (season 0) aren't offered.
 - **Request** sends it to Seerr; the reply says whether it's waiting for approval or already approved. Titles that are available or already requested have the button disabled.
+- Members allowed 4K requests also see **Request in 4K** and the title's 4K status (below).
 - When the request is approved, declined, fails, or becomes (partly) available, the member gets a DM from the bot. Members who don't accept DMs from server members just don't get it; the Requests page still shows the status.
 
 All replies are ephemeral (only the member sees them); with *Public* visibility the request itself is also posted in a channel (below).
@@ -46,7 +47,22 @@ Public needs a channel. The bot needs **View Channels, Send Messages, Embed Link
 
 A member always needs a link: requests are made as their Seerr user, which is found from their Plex account. Members who share one Plex account (a family) request as that account's Seerr user, so Seerr counts their requests together. Matching order: Seerr user with the same **Plex id**, then the same **email**, then the same **Plex username**.
 
-## Another bot already has /request
+## 4K requests (Settings → Requests → 4K requests)
+
+If Seerr has a separate 4K Radarr or Sonarr, members you choose can request the 4K copy from the same card.
+
+1. **In Seerr:** *Settings → Services*, edit the 4K Radarr (movies) or Sonarr (shows) and tick **4K Server** and **Default 4K Server**. Give the members' Seerr users the **Request 4K** permission (the user's *Permissions*, or *Settings → Users → Default Permissions* for everyone new). Seerr checks it on every 4K request.
+2. **In WooSarr:** tick **Allow 4K requests** and the roles that may use it. Discord admins always may. With no role ticked, only admins get it.
+
+What members with a 4K role see:
+
+- The card shows a **4K** line ("Not in 4K yet", "Already requested, on its way", "Available in 4K"...) next to the regular status, and a **Request in 4K** button next to **Request**. Each button is disabled when there's nothing left to request in that quality.
+- For shows, the season menu lists every season missing in either quality; a season missing in only one says so ("only missing in 4K"). Each button counts and sends only the picked seasons still missing in its quality (`Request 1 season`, `Request 2 seasons in 4K`). Leaving the menu empty requests every missing season in that quality.
+- The confirmation, the DMs and the public post say "in 4K" ("Your 4K request for **Dune** (2021) is available on Plex.").
+
+Members without a 4K role never see the button or the 4K line, so they can't ask for it. The button only appears for movies or shows when Seerr has a default 4K server for that type (WooSarr asks Seerr every 10 minutes); the Integrations page and Settings → Requests show which. The regular copy and the 4K copy are separate requests in Seerr: a movie can be requested in 4K while the regular copy is already on Plex, and the other way round. The Requests page marks 4K requests with a **4K** badge.
+
+
 
 Discord lets every bot have its own `/request`, so nothing breaks. Members see both in the command picker, each labelled with the bot's name, and may pick the wrong one. Options:
 
@@ -91,13 +107,20 @@ curl -H "Authorization: Bearer $KEY" "http://<host>:31337/api/v1/logs?q=request&
 | `request by …: link to <host> refused` | A link to a site other than IMDb, TMDB or TVDB (or not a title's page); the member was told what works. |
 | `tvdb page series/<name> is tmdb tv <id>` | A TVDB link resolved to that exact title. Warnings `tvdb page … unavailable` / `has no TMDB, IMDb or TVDB id` mean it fell back to searching by name. |
 | `request <id> (<title>) retried in Seerr by …` (audit `request_retried`) | A failed request was sent to Seerr again (automatically or with **Retry**). |
+| `request <id> created … : movie Dune in 4K (pending)` | A 4K request (audit `request_created` with `is4k: true`). |
+| `seerr has a 4K server for movies and shows` | Which default 4K servers Seerr has (logged when it changes; also on **Test**). `nothing`: nobody gets the 4K button. |
+| `4K request by discord … refused: Seerr has no 4K server for shows` | The 4K server was removed in Seerr after the member opened the card. |
+| `can't tell whether Seerr has 4K servers (4K requests not offered for now)` | Seerr didn't answer `GET /settings/public`; the button comes back once it does. |
+| `Seerr refused: You do not have permission to make 4K movie requests.` (member's reply, audit `request_failed`) | The member has a 4K role in Discord but their Seerr user lacks **Request 4K**. |
 
 ## API details used (Seerr develop, 2026-10)
 
 - `X-Api-Key` authenticates as user 1 (the admin). `X-API-User: <id>` acts as that user, which is how quotas and auto-approve follow the member.
 - `GET /api/v1/user` returns `plexId` and `email` to callers with Manage Users (the API key does).
-- `POST /api/v1/request {mediaType, mediaId, seasons?, is4k: false}`: 201 created, 403 no permission / quota / blocklisted, 409 already requested, 202 no seasons left.
+- `POST /api/v1/request {mediaType, mediaId, seasons?, is4k}`: 201 created, 403 no permission / quota / blocklisted, 409 already requested, 202 no seasons left. `is4k: true` needs *Request 4K* (or *Request 4K Movies* / *Series*) and goes to the default 4K server (Seerr 3.5.2).
+- One media record holds both qualities: `status` / `status4k` on the title and on each season; a request's `is4k` says which one it follows.
+- `GET /api/v1/settings/public`: `movie4kEnabled` / `series4kEnabled` are true when a default 4K Radarr / Sonarr exists.
 - `GET /api/v1/search?query=` needs strict percent-encoding (WooSarr encodes `!'()*` and spaces as `%20`).
 - Request status 1 pending, 2 approved, 3 declined, 4 failed, 5 completed; media status 2 pending, 3 processing, 4 partly available, 5 available.
 
-Not built yet: 4K requests, Ombi, direct Sonarr/Radarr, audiobooks (Listenarr), Seerr webhooks (polling is used instead, so Seerr doesn't need to reach WooSarr).
+Not built yet: Ombi, direct Sonarr/Radarr, audiobooks (Listenarr), Seerr webhooks (polling is used instead, so Seerr doesn't need to reach WooSarr).

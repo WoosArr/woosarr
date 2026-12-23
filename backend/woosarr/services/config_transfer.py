@@ -149,7 +149,8 @@ def _admins(s: Session) -> list[dict[str, Any]]:
 
 
 _REQUEST_FIELDS = ("seerr_request_id", "discord_user_id", "plex_user_id", "seerr_user_id", "media_type", "tmdb_id",
-                   "title", "year", "seasons", "status", "notified_status", "channel_id", "message_id", "retries")
+                   "title", "year", "seasons", "status", "notified_status", "channel_id", "message_id", "retries",
+                   "is4k")
 
 
 def _requests(s: Session) -> list[dict[str, Any]]:

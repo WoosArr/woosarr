@@ -4,6 +4,9 @@ All notable changes. Versions follow [semver](https://semver.org); images are pu
 
 ## [Unreleased]
 
+### Added
+- 4K requests: members with a role you choose (Settings → Requests → 4K requests) get a **Request in 4K** button on the request card, which sends the request to Seerr's 4K Radarr or Sonarr. The card shows the title's 4K status, the season menu says which seasons are missing in 4K, and replies, DMs and public posts say "in 4K". Members without the role never see it. Off by default; it needs a default 4K server in Seerr and Seerr's own *Request 4K* permission. The Requests page marks 4K requests, and the Integrations page shows which 4K servers Seerr has.
+
 ## [1.2.7] - 2026-12-17
 
 Maintenance release with no changes to the app since 1.2.6: the web UI's build tool is updated, and the TrueNAS catalog app is on the default branch. The image works the same as 1.2.6. Update by pulling `latest` (or `1.2.7`).

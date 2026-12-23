@@ -13,6 +13,11 @@ Findings from Seerr's source and `seerr-api.yml` (develop, 2026-10):
     seasons are left to request. Errors carry `{"message": ...}`.
   * Search queries must be strictly percent-encoded (Seerr's OpenAPI
     validator rejects raw `!'()*` and similar), so the URL is built by hand.
+  * 4K (Seerr 3.5.2, `server/entity/MediaRequest.ts`): `POST /request` with `is4k: true` goes to the
+    4K Radarr/Sonarr and needs the user's REQUEST_4K, REQUEST_4K_MOVIE or REQUEST_4K_TV permission
+    (else 403). One media row holds both qualities: `status` for the regular copy, `status4k` for
+    the 4K one (titles and seasons alike); a request's `is4k` says which applies to it.
+    `GET /settings/public` has `movie4kEnabled` / `series4kEnabled`: a default 4K server exists.
   * Search results come in TMDB's order, which for short titles made of common
     words ("The Fall") puts many obscure namesakes and loose matches near the
     top, so they are ranked again here (rank()).
@@ -75,6 +80,7 @@ class Hit:
     overview: str
     poster: str | None
     status: str  # MEDIA_STATUS value
+    status4k: str = "unknown"  # the same for the 4K copy
     # Search ranking only: TMDB's vote count and popularity, and the original-language title.
     votes: int = field(default=0, compare=False, repr=False)
     popularity: float = field(default=0.0, compare=False, repr=False)
@@ -107,6 +113,10 @@ class Season:
     number: int
     episodes: int
     status: str
+    status4k: str = "unknown"
+
+    def state(self, four_k: bool = False) -> str:
+        return self.status4k if four_k else self.status
 
 
 @dataclass(frozen=True)
@@ -125,8 +135,8 @@ class Details(Hit):
         return out
 
 
-def _media_status(info: dict | None) -> str:
-    return MEDIA_STATUS.get(int((info or {}).get("status") or 1), "unknown")
+def _media_status(info: dict | None, four_k: bool = False) -> str:
+    return MEDIA_STATUS.get(int((info or {}).get("status4k" if four_k else "status") or 1), "unknown")
 
 
 def _hit(item: dict) -> Hit | None:
@@ -140,7 +150,7 @@ def _hit(item: dict) -> Hit | None:
     original = item.get("originalTitle") if kind == "movie" else item.get("originalName")
     return Hit(kind, int(item["id"]), str(title or "?"), year, str(item.get("overview") or ""),
                POSTER.format(path=poster) if POSTER_PATH.match(poster) else None, _media_status(item.get("mediaInfo")),
-               votes=_number(item.get("voteCount"), int), popularity=_number(item.get("popularity"), float),
+               status4k=_media_status(item.get("mediaInfo"), four_k=True), votes=_number(item.get("voteCount"), int), popularity=_number(item.get("popularity"), float),
                original_title=str(original or ""))
 
 
@@ -314,10 +324,10 @@ class SeerrClient:
         seasons: tuple[Season, ...] = ()
         if media_type == "tv":
             info = (data or {}).get("mediaInfo") or {}
-            state = {int(s.get("seasonNumber", -1)): MEDIA_STATUS.get(int(s.get("status") or 1), "unknown")
+            state = {int(s.get("seasonNumber", -1)): (_media_status(s), _media_status(s, four_k=True))
                      for s in info.get("seasons") or []}
             seasons = tuple(Season(int(s["seasonNumber"]), int(s.get("episodeCount") or 0),
-                                   state.get(int(s["seasonNumber"]), "unknown"))
+                                   *state.get(int(s["seasonNumber"]), ("unknown", "unknown")))
                             for s in (data or {}).get("seasons") or [] if int(s.get("seasonNumber", 0)) > 0)
         ext = (data or {}).get("externalIds") or {}
         tvdb = ext.get("tvdbId") or ((data or {}).get("mediaInfo") or {}).get("tvdbId")
@@ -326,12 +336,19 @@ class SeerrClient:
         return Details(**hit.__dict__, seasons=seasons, tvdb_id=int(tvdb) if tvdb and media_type == "tv" else None,
                        imdb_id=str(imdb) if imdb and IMDB_ID.match(str(imdb)) else None)
 
+    def four_k(self) -> dict[str, bool]:
+        """Whether Seerr has a default 4K server for movies (Radarr) and shows (Sonarr)."""
+        _code, data = self._call("GET", "/settings/public", timeout=5)
+        data = data if isinstance(data, dict) else {}
+        return {"movie": bool(data.get("movie4kEnabled")), "tv": bool(data.get("series4kEnabled"))}
+
     # ---- requests -------------------------------------------------------------------
 
     def create_request(self, user_id: int, media_type: str, tmdb_id: int,
-                       seasons: list[int] | None = None) -> tuple[int, dict | None]:
-        """(HTTP status, request). 202 = nothing left to request (no request created)."""
-        body: dict[str, Any] = {"mediaType": media_type, "mediaId": int(tmdb_id), "is4k": False}
+                       seasons: list[int] | None = None, four_k: bool = False) -> tuple[int, dict | None]:
+        """(HTTP status, request). 202 = nothing left to request (no request created).
+        four_k: request the 4K copy (Seerr's 4K Radarr/Sonarr)."""
+        body: dict[str, Any] = {"mediaType": media_type, "mediaId": int(tmdb_id), "is4k": bool(four_k)}
         if media_type == "tv":
             body["seasons"] = sorted(seasons) if seasons else "all"
         code, data = self._call("POST", "/request", user_id=user_id, body=body)
@@ -352,7 +369,7 @@ def request_state(request: dict) -> str:
     req = REQUEST_STATUS.get(int(request.get("status") or 1), "pending")
     if req in ("declined", "failed"):
         return req
-    media = _media_status(request.get("media"))
+    media = _media_status(request.get("media"), four_k=bool(request.get("is4k")))
     if media in ("available", "partially_available"):
         return media
     if req == "completed":

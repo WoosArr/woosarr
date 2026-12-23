@@ -60,7 +60,7 @@ def source_app() -> AppHarness:
                                 options=[{"emoji": "🎬", "role_id": "801", "label": "Movie Night"},
                                          {"emoji": "🧸", "role_id": "802", "label": "Kids Club"}]),
                    MediaRequest(seerr_request_id=7, discord_user_id="501", seerr_user_id=3, media_type="movie",
-                                tmdb_id=603, title="The Matrix", status="available"),
+                                tmdb_id=603, title="The Matrix", status="available", is4k=True),
                    AdminUser(username="bob", password_hash="$argon2id$v=19$m=1,t=1,p=1$c2FsdA$aGFzaA"),
                    provider])
         s.flush()
@@ -138,7 +138,7 @@ class ImportTests(unittest.TestCase):
             self.assertEqual(s.query(OidcIdentity).one().admin_user_id, s.query(AdminUser).filter_by(username="admin").one().id)
             bob = s.query(AdminUser).filter_by(username="bob").one()
             self.assertTrue(bob.password_hash.startswith("$argon2"))
-            self.assertEqual(s.query(MediaRequest).one().title, "The Matrix")
+            self.assertEqual((s.query(MediaRequest).one().title, s.query(MediaRequest).one().is4k), ("The Matrix", True))
             self.assertTrue(s.query(AuditLog).filter_by(action="plex_signed_in").count() == 0)
             self.assertGreaterEqual(s.query(AuditLog).filter_by(action="first_admin_created").count(), 2)
             st = app_settings.load(s)

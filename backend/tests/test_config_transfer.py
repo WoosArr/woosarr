@@ -62,7 +62,7 @@ class ExportTests(unittest.TestCase):
                        ReactionPost(title="Pick", content="React!", channel_id="c1", message_id="m9",
                                     options=[{"emoji": "🎬", "role_id": "801", "label": "Movie Night"}]),
                        MediaRequest(seerr_request_id=7, discord_user_id="501", seerr_user_id=3, media_type="movie",
-                                    tmdb_id=603, title="The Matrix", status="available"),
+                                    tmdb_id=603, title="The Matrix", status="available", is4k=True),
                        provider])
             s.flush()
             s.add(OidcIdentity(provider_id=provider.id, subject="sub-1", admin_user_id=1, email="a@example.com"))
@@ -106,7 +106,7 @@ class ExportTests(unittest.TestCase):
                                                    "email": "a@example.com"}])
         self.assertEqual((p["links"][0]["discord_user_id"], p["links"][0]["verified"]), ("501", True))
         self.assertEqual([a["username"] for a in p["admins"]], ["admin"])
-        self.assertEqual(p["requests"][0]["title"], "The Matrix")
+        self.assertEqual((p["requests"][0]["title"], p["requests"][0]["is4k"]), ("The Matrix", True))
         self.assertTrue(any(a["action"] == "first_admin_created" for a in p["audit"]))
 
     def test_each_part_on_its_own(self):

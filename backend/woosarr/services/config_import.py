@@ -217,6 +217,7 @@ class RequestIn(_M):
     channel_id: Snowflake | None = None
     message_id: Snowflake | None = None
     retries: int = 0
+    is4k: bool = False  # files from before 4K requests have none
     created_at: datetime | None = None
     updated_at: datetime | None = None
     checked_at: datetime | None = None

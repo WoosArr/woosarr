@@ -3,7 +3,9 @@
 Flow (all replies private): search-as-you-type over Seerr -> pick a title
 (or choose from a menu when the text wasn't picked from the suggestions) ->
 details with poster and status -> seasons for shows -> Request. The request
-is made as the member's own Seerr user (services/media_requests.py).
+is made as the member's own Seerr user (services/media_requests.py). Members
+allowed 4K requests (P13-11) also get "Request in 4K" when Seerr has a 4K
+server for that type; the card then shows the 4K status too.
 """
 
 from __future__ import annotations
@@ -64,16 +66,21 @@ def is_admin(user: Any, admin_role_ids: list[str]) -> bool:
     return bool(perms and (perms.manage_guild or perms.administrator))
 
 
-def embed(item: Details) -> discord.Embed:
+def embed(item: Details, four_k: bool = False) -> discord.Embed:
+    """The title's card. four_k: also show its 4K status (members who may request 4K)."""
     kind = "Movie" if item.media_type == "movie" else "TV show"
     title = f"{item.title} ({item.year})" if item.year else item.title
     overview = safe(item.overview, 400)  # TMDB text: description renders markdown links
     e = discord.Embed(title=title[:256], url=item.tmdb_url, description=overview or None, color=COLOR)
     e.add_field(name="Type", value=kind)
     e.add_field(name="Status", value=STATUS_LINE.get(item.status, item.status))
+    if four_k:
+        e.add_field(name="4K", value=STATUS_LINE.get(item.status4k, item.status4k).replace("on Plex", "in 4K"))
     if item.seasons:
-        missing = [s.number for s in item.seasons if s.status in REQUESTABLE]
-        e.add_field(name="Seasons", value=f"{len(item.seasons)} ({len(missing)} not on Plex yet)")
+        missing = f"{len(requestable_seasons(item))} not on Plex yet"
+        if four_k:
+            missing += f", {len(requestable_seasons(item, True))} not in 4K yet"
+        e.add_field(name="Seasons", value=f"{len(item.seasons)} ({missing})")
     if item.poster:
         e.set_thumbnail(url=item.poster)
     return e
@@ -100,14 +107,18 @@ def set_status(e: discord.Embed, state: str) -> discord.Embed:
     return e.add_field(name="Status", value=status_text(state))
 
 
-def requestable_seasons(item: Details) -> list[int]:
-    return [s.number for s in item.seasons if s.status in REQUESTABLE]
+def requestable_seasons(item: Details, four_k: bool = False) -> list[int]:
+    return [s.number for s in item.seasons if s.state(four_k) in REQUESTABLE]
 
 
-def can_request(item: Details) -> bool:
+def can_request(item: Details, four_k: bool = False) -> bool:
+    """Something is left to request (of the 4K copy, with four_k). A blocklisted title can't be
+    requested in either quality (Seerr keeps the blocklist in the regular status)."""
+    if item.status == "blocklisted":
+        return False
     if item.media_type == "tv":
-        return bool(requestable_seasons(item)) and item.status != "blocklisted"
-    return item.status in REQUESTABLE
+        return bool(requestable_seasons(item, four_k))
+    return (item.status4k if four_k else item.status) in REQUESTABLE
 
 
 class _Owned(discord.ui.View):
@@ -150,29 +161,50 @@ def pick_list(hits: list[Hit]) -> discord.Embed:
     return discord.Embed(description="\n".join(lines)[:4096], color=COLOR)
 
 
+def season_note(season: Any, four_k: bool) -> str | None:
+    """The season menu's description: episodes, and with 4K offered which copy is missing."""
+    parts = [f"{season.episodes} episodes"] if season.episodes else []
+    if four_k:
+        regular, uhd = season.state() in REQUESTABLE, season.state(True) in REQUESTABLE
+        if regular and not uhd:
+            parts.append("only missing in regular quality")
+        elif uhd and not regular:
+            parts.append("only missing in 4K")
+    return " · ".join(parts) or None
+
+
 class RequestView(_Owned):
-    def __init__(self, service: DiscordService, owner_id: int, item: Details) -> None:
+    def __init__(self, service: DiscordService, owner_id: int, item: Details, four_k: bool = False) -> None:
+        """four_k: the member may request the 4K copy (adds a "Request in 4K" button)."""
         super().__init__(owner_id)
         self.service = service
         self.item = item
+        self.four_k = four_k
         self.seasons: list[int] = []
         if item.media_type == "tv":
-            missing = requestable_seasons(item)
+            missing = set(requestable_seasons(item)) | (set(requestable_seasons(item, True)) if four_k else set())
             if 1 < len(missing) <= 25:
                 select = discord.ui.Select(
                     placeholder="Seasons (leave empty for every missing season)", min_values=0,
                     max_values=len(missing),
                     options=[discord.SelectOption(label=f"Season {s.number}", value=str(s.number),
-                                                  description=f"{s.episodes} episodes" if s.episodes else None)
+                                                  description=season_note(s, four_k))
                              for s in item.seasons if s.number in missing])
                 select.callback = self._seasons
                 self.season_select = select
                 self.add_item(select)
         button = discord.ui.Button(label=self._label(), style=discord.ButtonStyle.primary,
-                                   disabled=not can_request(item))
+                                   disabled=not self._enabled())
         button.callback = self._request
         self.button = button
         self.add_item(button)
+        self.button_4k: discord.ui.Button | None = None
+        if four_k:
+            button_4k = discord.ui.Button(label=self._label(True), style=discord.ButtonStyle.primary,
+                                          disabled=not self._enabled(True))
+            button_4k.callback = self._request_4k
+            self.button_4k = button_4k
+            self.add_item(button_4k)
         cancel = discord.ui.Button(label="Cancel", style=discord.ButtonStyle.secondary)
         cancel.callback = self._cancel
         self.add_item(cancel)
@@ -180,28 +212,43 @@ class RequestView(_Owned):
         for label, url in item.links():
             self.add_item(discord.ui.Button(label=label, url=url, style=discord.ButtonStyle.link, row=4))
 
-    def _label(self) -> str:
+    def _picked(self, four_k: bool = False) -> list[int]:
+        """The picked seasons still missing in that quality (the menu lists seasons missing in either)."""
+        missing = requestable_seasons(self.item, four_k)
+        return [n for n in self.seasons if n in missing]
+
+    def _enabled(self, four_k: bool = False) -> bool:
+        return can_request(self.item, four_k) and (not self.seasons or bool(self._picked(four_k)))
+
+    def _label(self, four_k: bool = False) -> str:
+        suffix = " in 4K" if four_k else ""
         if self.item.media_type != "tv":
-            return "Request"
+            return "Request" + suffix
         if not self.seasons:
-            return "Request all missing seasons"
-        return f"Request {len(self.seasons)} season{'s' if len(self.seasons) != 1 else ''}"
+            return "Request all missing seasons" + suffix
+        n = len(self._picked(four_k))
+        return f"Request {n} season{'s' if n != 1 else ''}{suffix}"
 
     async def _seasons(self, interaction: discord.Interaction) -> None:
         self.seasons = sorted(int(v) for v in self.season_select.values)
-        self.button.label = self._label()
+        self.button.label, self.button.disabled = self._label(), not self._enabled()
+        if self.button_4k is not None:
+            self.button_4k.label, self.button_4k.disabled = self._label(True), not self._enabled(True)
         await interaction.response.edit_message(view=self)
 
-    async def _request(self, interaction: discord.Interaction) -> None:
+    async def _request_4k(self, interaction: discord.Interaction) -> None:
+        await self._request(interaction, four_k=True)
+
+    async def _request(self, interaction: discord.Interaction, four_k: bool = False) -> None:
         await interaction.response.edit_message(content="Sending the request…", view=None)
-        seasons = self.seasons or None
+        seasons = self._picked(four_k) or None
         admin = await self.service.member_is_admin(interaction.user)
         result = await asyncio.to_thread(self.service.requests.submit, str(interaction.user.id), admin,
-                                         self.item.media_type, self.item.tmdb_id, seasons)
+                                         self.item.media_type, self.item.tmdb_id, seasons, four_k)
         message = result.message
         if result.ok and result.row_id is not None:
             where = await self.service.announce_request(interaction.user.id, self.item, result.state or "pending",
-                                                        result.row_id, seasons)
+                                                        result.row_id, seasons, four_k)
             if where:
                 message += f" Posted in <#{where}>."
         await interaction.edit_original_response(content=message, view=None)
@@ -384,12 +431,15 @@ class RequestCommands:
             await interaction.followup.send(f"Couldn't load that title from Seerr ({safe(str(exc), 200)}).",
                                             ephemeral=True)
             return
-        view = RequestView(self, interaction.user.id, item)
-        note = None if can_request(item) else "Nothing left to request for this title."
+        admin = await self.member_is_admin(interaction.user)
+        four_k = await asyncio.to_thread(self.requests.offers_4k, str(interaction.user.id), admin, media_type)
+        view = RequestView(self, interaction.user.id, item, four_k)
+        note = None if can_request(item) or (four_k and can_request(item, True)) else \
+            "Nothing left to request for this title."
         if interaction.message is not None and interaction.type == discord.InteractionType.component:
-            await interaction.edit_original_response(content=note, embed=embed(item), view=view)
+            await interaction.edit_original_response(content=note, embed=embed(item, four_k), view=view)
         else:
-            await interaction.followup.send(content=note or "", embed=embed(item), view=view, ephemeral=True)
+            await interaction.followup.send(content=note or "", embed=embed(item, four_k), view=view, ephemeral=True)
 
     def _request_channel(self, channel_id: str | None) -> discord.TextChannel | None:
         """The requests channel if the bot can post (and edit/reply) there, else None (logged)."""
@@ -410,7 +460,7 @@ class RequestCommands:
         return channel
 
     async def announce_request(self, user_id: int, item: Details, state: str, row_id: int,
-                               seasons: list[int] | None) -> str | None:
+                               seasons: list[int] | None, four_k: bool = False) -> str | None:
         """Public requests: post in the requests channel mentioning the member. Returns the channel id."""
         settings = await self.run_db(app_settings.load)
         if settings.request_visibility != "public":
@@ -421,6 +471,8 @@ class RequestCommands:
         what = f"**{safe(item.title, 200)}**" + (f" ({item.year})" if item.year else "")
         if item.media_type == "tv":
             what += f", seasons {', '.join(map(str, seasons))}" if seasons else ", all missing seasons"
+        if four_k:
+            what += " in 4K"
         e = set_status(embed(item), state)
         try:
             msg = await channel.send(f"<@{user_id}> requested {what}", embed=e, view=link_view(item),
@@ -430,7 +482,8 @@ class RequestCommands:
             log.warning("public request post in #%s failed: %s", channel.name, exc)
             return None
         await asyncio.to_thread(self.requests.set_post, row_id, str(channel.id), str(msg.id))
-        log.info("request %s (%s) posted in #%s (message %s)", row_id, log_names.plain(item.title), channel.name, msg.id)
+        log.info("request %s (%s%s) posted in #%s (message %s)", row_id, log_names.plain(item.title),
+                 " in 4K" if four_k else "", channel.name, msg.id)
         return str(channel.id)
 
     async def send_notice(self, notice: Notice) -> bool:

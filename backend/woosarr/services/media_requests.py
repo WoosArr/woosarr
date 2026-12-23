@@ -7,6 +7,10 @@ with that plexId (falling back to email / Plex username). WooSarr only adds
 who may use the command (linked, verified, roles) and tells members when a
 request changes status.
 
+4K requests (P13-11) go to Seerr's 4K Radarr/Sonarr (`is4k`). WooSarr offers them to members
+with one of the 4K roles (Settings -> Requests) and Discord admins, for the media types Seerr has
+a default 4K server for; Seerr's own 4K permission still applies.
+
 Every DB call takes a Session; Seerr calls are synchronous (worker threads).
 """
 
@@ -43,6 +47,7 @@ log = logging.getLogger("woosarr.requests")
 
 K_SEERR = "seerr.config"  # {"url", "version", "admin"}
 USER_CACHE_SECONDS = 600
+FOUR_K_CACHE_SECONDS = 600  # which media types Seerr has a 4K server for
 SEARCH_CACHE_SECONDS = 60
 OPEN_STATES = ("pending", "approved", "partially_available")
 NOTIFY_STATES = ("approved", "declined", "failed", "partially_available", "available")
@@ -110,6 +115,7 @@ class RequestService:
         self._lock = threading.Lock()
         self._users: tuple[float, list[dict]] | None = None
         self._search: dict[tuple[str, int], tuple[float, list[Hit]]] = {}
+        self._four_k: tuple[float, dict[str, bool]] | None = None
         self.last_error: str | None = None
         self.last_ok_at: float | None = None
         self.search_limiter = auth.RateLimiter(SEARCHES_PER_WINDOW, SEARCH_WINDOW_SECONDS)
@@ -148,11 +154,17 @@ class RequestService:
         status = client.server_status()
         me = client.me()
         users = client.users()
+        try:
+            four_k = client.four_k()
+        except SeerrError as exc:
+            log.warning("seerr test: can't tell whether Seerr has 4K servers: %s", exc)
+            four_k = {"movie": False, "tv": False}
         result = {"url": url, "version": str(status.get("version", "")),
                   "admin": str(me.get("displayName") or me.get("username") or me.get("plexUsername") or me["id"]),
-                  "users": len(users), "plex_users": sum(1 for u in users if u.get("plexId"))}
-        log.info("seerr test ok url=%s version=%s users=%s (plex %s)", url, result["version"], result["users"],
-                 result["plex_users"])
+                  "users": len(users), "plex_users": sum(1 for u in users if u.get("plexId")),
+                  "movie_4k": four_k["movie"], "tv_4k": four_k["tv"]}
+        log.info("seerr test ok url=%s version=%s users=%s (plex %s), 4K server for %s", url, result["version"],
+                 result["users"], result["plex_users"], four_k_text(four_k))
         return result
 
     def save(self, url: str, key: str | None) -> dict[str, Any]:
@@ -175,14 +187,15 @@ class RequestService:
 
     def _forget(self) -> None:
         with self._lock:
-            self._users, self._search = None, {}
+            self._users, self._search, self._four_k = None, {}, None
 
     def status(self) -> dict[str, Any]:
         with self._db.session() as s:
             cfg = kv.get(s, K_SEERR)
             has_key = self._secrets.is_set(s, names.SEERR_API_KEY)
         configured = bool(cfg and has_key)
-        return {"configured": configured, "connected": configured and self.last_error is None,
+        four_k = self.four_k_servers() if configured else {}
+        return {"configured": configured, "movie_4k": four_k.get("movie"), "tv_4k": four_k.get("tv"), "connected": configured and self.last_error is None,
                 "url": cfg["url"] if cfg else None, "version": cfg.get("version") if cfg else None,
                 "admin": cfg.get("admin") if cfg else None,
                 "detail": None if configured and not self.last_error else
@@ -216,6 +229,46 @@ class RequestService:
         if plex is None or plex.removed:
             raise RequestDenied("Your linked Plex account isn't on this server anymore. Ask an admin.")
         return plex
+
+    @staticmethod
+    def may_request_4k(session: Session, discord_user_id: str, is_admin: bool) -> bool:
+        """WooSarr's 4K check (no Seerr calls): 4K requests on, and the member is an admin or has a 4K role."""
+        settings = app_settings.load(session)
+        if not settings.request_4k:
+            return False
+        if is_admin:
+            return True
+        member = session.get(DiscordMember, discord_user_id)
+        return bool(member and member.in_guild and set(settings.request_4k_role_ids) & set(member.role_ids or ()))
+
+    def four_k_servers(self) -> dict[str, bool]:
+        """{"movie": bool, "tv": bool}: whether Seerr has a default 4K server for that type (cached
+        10 minutes). Seerr not answering: no 4K for now ({}), so the button isn't offered."""
+        with self._lock:
+            cached = self._four_k
+        if cached and time.monotonic() - cached[0] < FOUR_K_CACHE_SECONDS:
+            return cached[1]
+        client = self.client()
+        if client is None:
+            return {}
+        try:
+            found = client.four_k()
+        except SeerrError as exc:
+            self._failed(exc)
+            log.warning("can't tell whether Seerr has 4K servers (4K requests not offered for now): %s", exc)
+            return {}
+        with self._lock:
+            before, self._four_k = self._four_k, (time.monotonic(), found)
+        if before is None or before[1] != found:
+            log.info("seerr has a 4K server for %s", four_k_text(found))
+        return found
+
+    def offers_4k(self, discord_user_id: str, is_admin: bool, media_type: str) -> bool:
+        """Whether the member gets the 4K button for this media type."""
+        with self._db.session() as s:
+            if not self.may_request_4k(s, discord_user_id, is_admin):
+                return False
+        return bool(self.four_k_servers().get(media_type))
 
     def requester(self, session: Session, discord_user_id: str, is_admin: bool) -> tuple[SeerrClient, Requester]:
         """The Seerr client and the member's Seerr user, or RequestDenied."""
@@ -322,28 +375,39 @@ class RequestService:
     # ---- submit -------------------------------------------------------------------------
 
     def submit(self, discord_user_id: str, is_admin: bool, media_type: str, tmdb_id: int,
-               seasons: list[int] | None = None) -> Outcome:
+               seasons: list[int] | None = None, four_k: bool = False) -> Outcome:
         actor = f"discord:{discord_user_id}"
+        in_4k = " in 4K" if four_k else ""
         with self._db.session() as s:
             try:
                 client, who = self.requester(s, discord_user_id, is_admin)
+                if four_k and not self.may_request_4k(s, discord_user_id, is_admin):
+                    raise RequestDenied("Your Discord roles don't allow 4K requests.")
             except RequestDenied as exc:
                 audit.record(s, actor, "request_denied", "discord_user", discord_user_id, reason=str(exc),
-                             media_type=media_type, tmdb_id=tmdb_id)
+                             media_type=media_type, tmdb_id=tmdb_id, is4k=four_k)
                 return Outcome(False, str(exc))
+        servers = self.four_k_servers() if four_k else {}
+        if four_k and not servers:  # Seerr didn't answer (logged by four_k_servers)
+            return Outcome(False, "Seerr isn't answering right now, so 4K requests can't be made. Try again later.")
+        if four_k and not servers.get(media_type):
+            log.warning("4K request by discord %s refused: Seerr has no 4K server for %s", discord_user_id,
+                        "movies" if media_type == "movie" else "shows")
+            return Outcome(False, f"Seerr has no 4K server for {'movies' if media_type == 'movie' else 'shows'}.")
         item: Details | None = None
         try:
             item = client.details(media_type, tmdb_id)
-            code, req = client.create_request(who.seerr_user_id, media_type, tmdb_id, seasons)
+            code, req = client.create_request(who.seerr_user_id, media_type, tmdb_id, seasons, four_k=four_k)
         except SeerrError as exc:
             self._failed(exc)
             title = f"**{safe(item.title, 200)}**" if item else "That title"
             reason = safe(str(exc), 200)  # Seerr's message
-            message = {403: f"Seerr refused: {reason}", 409: f"{title} is already requested."}.get(
+            message = {403: f"Seerr refused: {reason}", 409: f"{title} is already requested{in_4k}."}.get(
                 exc.status or 0, f"Seerr couldn't take the request: {reason}")
             with self._db.session() as s:
                 audit.record(s, actor, "request_failed", "discord_user", discord_user_id, media_type=media_type,
-                             tmdb_id=tmdb_id, seerr_user_id=who.seerr_user_id, status=exc.status, error=str(exc)[:200])
+                             tmdb_id=tmdb_id, seerr_user_id=who.seerr_user_id, status=exc.status, error=str(exc)[:200],
+                             is4k=four_k)
             return Outcome(False, message)
         self._ok()
         title = f"**{safe(item.title, 200)}**"
@@ -353,36 +417,38 @@ class RequestService:
             with self._db.session() as s:
                 audit.record(s, actor, "request_nothing_to_do", "discord_user", discord_user_id,
                              media_type=media_type, tmdb_id=tmdb_id, title=item.title, seasons=sorted(seasons or []),
-                             seerr_user_id=who.seerr_user_id)
-            log.info("request by discord %s: nothing to request, %s %s is already requested or available",
-                     discord_user_id, media_type, item.title)
+                             seerr_user_id=who.seerr_user_id, is4k=four_k)
+            log.info("request by discord %s: nothing to request, %s %s is already requested or available%s",
+                     discord_user_id, media_type, item.title, in_4k)
             what = "Every season you picked of" if seasons else "Every season of"
-            return Outcome(True, f"{what} {title} is already requested or available.")
+            return Outcome(True, f"{what} {title} is already requested or available{in_4k}.")
         if not req or not req.get("id"):
-            log.warning("seerr accepted the request for %s %s (HTTP %s) but returned no request id", media_type,
-                        item.title, code)
+            log.warning("seerr accepted the request for %s %s%s (HTTP %s) but returned no request id", media_type,
+                        item.title, in_4k, code)
             with self._db.session() as s:
                 audit.record(s, actor, "request_failed", "discord_user", discord_user_id, media_type=media_type,
-                             tmdb_id=tmdb_id, seerr_user_id=who.seerr_user_id, status=code, error="no request id")
+                             tmdb_id=tmdb_id, seerr_user_id=who.seerr_user_id, status=code, error="no request id",
+                             is4k=four_k)
             return Outcome(False, f"Seerr didn't confirm the request for {title}; check Seerr before trying again.")
+        req.setdefault("is4k", four_k)
         state = request_state(req)
         with self._db.session() as s:
             row = MediaRequest(seerr_request_id=int(req["id"]), discord_user_id=discord_user_id,
                                plex_user_id=who.plex_user_id, seerr_user_id=who.seerr_user_id,
                                media_type=media_type, tmdb_id=int(tmdb_id), title=item.title[:300], year=item.year,
                                seasons=sorted(seasons or []), status=state, notified_status=state,
-                               checked_at=utcnow(), status_at=utcnow())
+                               checked_at=utcnow(), status_at=utcnow(), is4k=four_k)
             s.add(row)
             s.flush()
             row_id = row.id
             audit.record(s, actor, "request_created", "media_request", str(req["id"]), media_type=media_type,
                          tmdb_id=tmdb_id, title=item.title, seasons=sorted(seasons or []), state=state,
-                         seerr_user_id=who.seerr_user_id, plex_user=who.plex_username)
-        log.info("request %s created for discord %s as Seerr user %s: %s %s (%s)", req["id"], discord_user_id,
+                         seerr_user_id=who.seerr_user_id, plex_user=who.plex_username, is4k=four_k)
+        log.info("request %s created for discord %s as Seerr user %s: %s %s%s (%s)", req["id"], discord_user_id,
                  f"{who.plex_username} ({who.seerr_user_id})" if who.plex_username else who.seerr_user_id,
-                 media_type, item.title, state)
+                 media_type, item.title, in_4k, state)
         what = f"**{safe(item.title, 200)}**" + (f" ({item.year})" if item.year else "")
-        return Outcome(True, f"Requested {what}: {STATE_TEXT.get(state, state)}.", state, row_id)
+        return Outcome(True, f"Requested {what}{in_4k}: {STATE_TEXT.get(state, state)}.", state, row_id)
 
     def retry(self, row_id: int, actor: str) -> str:
         """An admin's retry of a failed request: Seerr sends it to Radarr/Sonarr again. The new status,
@@ -400,13 +466,14 @@ class RequestService:
 
     def _retry(self, client: SeerrClient, row_id: int, actor: str, automatic: bool) -> str:
         with self._db.session() as s:
-            request_id = s.get(MediaRequest, row_id).seerr_request_id
+            row = s.get(MediaRequest, row_id)
+            request_id, four_k = row.seerr_request_id, bool(row.is4k)
         error: SeerrError | None = None
         try:
-            state = request_state(client.retry_request(request_id))
+            state = request_state({"is4k": four_k} | client.retry_request(request_id))
         except SeerrError as exc:
             if exc.status == 409:  # not failed in Seerr anymore (retried or approved there): read it
-                state = request_state(client.get_request(request_id))
+                state = request_state({"is4k": four_k} | client.get_request(request_id))
             else:
                 self._failed(exc)
                 error, state = exc, "failed"
@@ -455,13 +522,15 @@ class RequestService:
             notify, auto_retry = settings.request_notify, settings.request_auto_retry
             open_requests = list(s.scalars(select(MediaRequest).where(checked())))
             rows = [(r.id, r.seerr_request_id) for r in open_requests]
-            titles = {r.seerr_request_id: log_names.plain(r.title) for r in open_requests}
+            titles = {r.seerr_request_id: log_names.plain(r.title) + (" in 4K" if r.is4k else "")
+                      for r in open_requests}
+            four_k = {r.seerr_request_id: bool(r.is4k) for r in open_requests}
         out: list[Notice] = []
         changed = skipped = failures = 0
         due: list[int] = []
         for row_id, request_id in rows:
             try:
-                state = request_state(client.get_request(request_id))
+                state = request_state({"is4k": four_k[request_id]} | client.get_request(request_id))
             except SeerrError as exc:
                 if exc.status == 404:
                     state = "deleted"
@@ -499,7 +568,8 @@ class RequestService:
                         and (state != was or held)):
                     row.notified_status = state
                     what = f"**{safe(row.title, 200)}**" + (f" ({row.year})" if row.year else "")
-                    out.append(Notice(row.discord_user_id, f"Your request for {what} is {STATE_TEXT[state]}.", state,
+                    kind = "4K request" if row.is4k else "request"
+                    out.append(Notice(row.discord_user_id, f"Your {kind} for {what} is {STATE_TEXT[state]}.", state,
                                       row.channel_id, row.message_id))
         else:
             for row_id in due:
@@ -508,6 +578,12 @@ class RequestService:
             log.info("request poll: %s checked, %s changed, %s to notify, %s retried%s", len(rows), changed, len(out),
                      len(due), f", {skipped} skipped (Seerr error)" if skipped else "")
         return out
+
+
+def four_k_text(four_k: dict[str, bool]) -> str:
+    """'movies and shows' / 'movies' / 'shows' / 'nothing' for log lines."""
+    kinds = [name for key, name in (("movie", "movies"), ("tv", "shows")) if four_k.get(key)]
+    return " and ".join(kinds) or "nothing"
 
 
 def checked():
@@ -558,6 +634,7 @@ def rows_out(session: Session, rows: list[MediaRequest]) -> list[dict[str, Any]]
     auto_retry = app_settings.load(session).request_auto_retry
     return [{"id": r.id, "seerr_request_id": r.seerr_request_id, "media_type": r.media_type, "tmdb_id": r.tmdb_id,
              "title": r.title, "year": r.year, "seasons": list(r.seasons or []), "status": r.status,
+             "is4k": bool(r.is4k),
              "discord_user_id": r.discord_user_id,
              "discord_name": (members[r.discord_user_id].display_name or members[r.discord_user_id].username)
              if r.discord_user_id in members else None,

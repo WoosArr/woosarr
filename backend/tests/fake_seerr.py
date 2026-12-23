@@ -4,7 +4,9 @@ Shapes and rules follow Seerr's source (develop, 2026-10): the API key acts as
 user 1 unless X-API-User names another user; unknown X-API-User -> 403;
 /user lists plexId/email for the key; import-from-plex only creates Plex
 friends with access; POST /request -> 201 / 403 (permission, quota) / 409
-(duplicate) / 202 (no seasons left).
+(duplicate) / 202 (no seasons left). 4K (Seerr 3.5.2): `is4k` requests need the 4K
+permission and use the media's `status4k` (titles and seasons); /settings/public
+says whether a default 4K Radarr/Sonarr exists.
 """
 
 from __future__ import annotations
@@ -44,9 +46,11 @@ class FakeSeerr:
         self.base = base
         self.key = KEY
         self.users = {1: {"id": 1, "plexId": 1, "email": "owner@x", "plexUsername": "owner", "displayName": "owner",
-                          "can_request": True}}
+                          "can_request": True, "can_request_4k": True}}
+        self.four_k = {"movie": True, "tv": True}  # default 4K Radarr / Sonarr configured
         self.plex_friends: dict[str, dict] = {}  # plex id -> {"username", "email"} importable
-        self.media: dict[tuple[str, int], dict] = {}  # (type, tmdb) -> {"status", "seasons": {n: status}}
+        # (type, tmdb) -> {"status", "status4k", "seasons": {n: status}, "seasons4k": {n: status}}
+        self.media: dict[tuple[str, int], dict] = {}
         self.requests: dict[int, dict] = {}
         self._ids = itertools.count(100)
         self._users = itertools.count(2)
@@ -58,17 +62,19 @@ class FakeSeerr:
         self.search_results: list[dict] | None = None  # set: every search answers these, 20 a page
 
     # --- helpers for tests -----------------------------------------------------
-    def add_user(self, plex_id=None, email=None, plex_username=None, can_request=True) -> int:
+    def add_user(self, plex_id=None, email=None, plex_username=None, can_request=True, can_request_4k=True) -> int:
         uid = next(self._users)
         self.users[uid] = {"id": uid, "plexId": plex_id, "email": email, "plexUsername": plex_username,
-                           "displayName": plex_username or email, "can_request": can_request}
+                           "displayName": plex_username or email, "can_request": can_request,
+                           "can_request_4k": can_request_4k}
         return uid
 
     def set_request_status(self, rid, status=None, media_status=None):
+        """media_status: the status of the request's quality (status4k for a 4K request)."""
         if status is not None:
             self.requests[rid]["status"] = status
         if media_status is not None:
-            self.requests[rid]["media"]["status"] = media_status
+            self.requests[rid]["media"]["status4k" if self.requests[rid]["is4k"] else "status"] = media_status
 
     def session(self):
         return self
@@ -87,16 +93,19 @@ class FakeSeerr:
             return FakeResponse(502, {"message": "Bad Gateway"})
         if path == "/status" and method == "GET":
             return FakeResponse(200, {"version": "2.7.3", "commitTag": "v2.7.3"})
+        if path == "/settings/public" and method == "GET":  # no key needed
+            return FakeResponse(200, {"initialized": True, "movie4kEnabled": self.four_k["movie"],
+                                      "series4kEnabled": self.four_k["tv"]})
         user = None
         if headers.get("X-Api-Key") == self.key:
             user = self.users.get(int(headers.get("X-API-User", 1)))
         if user is None:
             return FakeResponse(403, {"status": 403, "error": "You do not have permission to access this endpoint"})
         if path == "/auth/me":
-            return FakeResponse(200, {k: v for k, v in user.items() if k != "can_request"})
+            return FakeResponse(200, {k: v for k, v in user.items() if not k.startswith("can_")})
         if path == "/user" and method == "GET":
             take, skip = int(query.get("take", 20)), int(query.get("skip", 0))
-            everyone = [{k: v for k, v in u.items() if k != "can_request"} for u in self.users.values()]
+            everyone = [{k: v for k, v in u.items() if not k.startswith("can_")} for u in self.users.values()]
             return FakeResponse(200, {"pageInfo": {"results": len(everyone), "pageSize": take},
                                       "results": everyone[skip:skip + take]})
         if path == "/user/import-from-plex" and method == "POST":
@@ -163,8 +172,10 @@ class FakeSeerr:
         m = self.media.get((kind, tmdb))
         if not m:
             return None
-        return {"status": m["status"], "seasons": [{"seasonNumber": n, "status": st}
-                                                    for n, st in m.get("seasons", {}).items()]}
+        numbers = sorted(set(m.get("seasons", {})) | set(m.get("seasons4k", {})))
+        return {"status": m["status"], "status4k": m.get("status4k", 1),
+                "seasons": [{"seasonNumber": n, "status": m.get("seasons", {}).get(n, 1),
+                             "status4k": m.get("seasons4k", {}).get(n, 1)} for n in numbers]}
 
     def _movie(self, tmdb):
         m = MOVIES[tmdb]
@@ -176,26 +187,32 @@ class FakeSeerr:
 
     def _create(self, user, body):
         kind, tmdb = body["mediaType"], int(body["mediaId"])
-        if not user["can_request"]:
-            return FakeResponse(403, {"message": f"You do not have permission to make {kind} requests."})
+        four_k = bool(body.get("is4k"))
+        what = "4K " if four_k else ""
+        if not user["can_request_4k" if four_k else "can_request"]:
+            return FakeResponse(403, {"message": f"You do not have permission to make {what}{kind} requests."})
         if user["id"] in self.quota_exceeded:
             return FakeResponse(403, {"message": "Movie Quota exceeded."})
-        media = self.media.setdefault((kind, tmdb), {"status": 1, "seasons": {}})
+        media = self.media.setdefault((kind, tmdb), {"status": 1, "status4k": 1, "seasons": {}, "seasons4k": {}})
+        status_key, seasons_key = ("status4k", "seasons4k") if four_k else ("status", "seasons")
         if kind == "movie":
-            if media["status"] != 1:
+            if media.get(status_key, 1) != 1:
                 return FakeResponse(409, {"message": "Request for this media already exists."})
         else:
             all_seasons = [n for n in SHOWS[tmdb]["seasons"] if n > 0]
             wanted = all_seasons if body.get("seasons") == "all" else body.get("seasons", [])
-            left = [n for n in wanted if media["seasons"].get(n, 1) == 1]
+            have = media.setdefault(seasons_key, {})
+            left = [n for n in wanted if have.get(n, 1) == 1]
             if not left:
                 return FakeResponse(202, {"message": "No seasons available to request"})
             for n in left:
-                media["seasons"][n] = 2
-        media["status"] = 2
+                have[n] = 2
+        media[status_key] = 2
         rid = next(self._ids)
         auto = user["id"] == 1
-        self.requests[rid] = {"id": rid, "status": 2 if auto else 1, "is4k": bool(body.get("is4k")),
-                              "media": {"tmdbId": tmdb, "mediaType": kind, "status": 3 if auto else 2},
+        self.requests[rid] = {"id": rid, "status": 2 if auto else 1, "is4k": four_k,
+                              "media": {"tmdbId": tmdb, "mediaType": kind, "status": media["status"],
+                                        "status4k": media.get("status4k", 1),
+                                        status_key: 3 if auto else 2},
                               "requestedBy": {"id": user["id"]}}
         return FakeResponse(201, self.requests[rid])

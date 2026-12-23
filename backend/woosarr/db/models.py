@@ -346,6 +346,8 @@ class MediaRequest(Base):
     # Automatic retries of a failed request in Seerr (RETRY_AFTER), and when the last one was.
     retries: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     retried_at: Mapped[datetime | None]
+    # A request for the 4K copy (Seerr's 4K Radarr/Sonarr); its status is the title's 4K status.
+    is4k: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
 
 
 class ErrorResolution(Base):

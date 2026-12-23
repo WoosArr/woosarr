@@ -459,6 +459,27 @@ test("request command name can be renamed but not to a reserved name", async ({ 
   await expect(page.getByText("Connect Seerr on the")).toBeVisible();
 });
 
+test("4K requests: off by default, then allowed for chosen roles", async ({ page }) => {
+  await login(page);
+  await page.goto("/settings?tab=requests");
+  const allow = page.getByLabel("Allow 4K requests");
+  const roles = page.getByRole("group", { name: "Roles allowed to request in 4K" });
+  await expect(allow).not.toBeChecked();
+  await expect(roles.getByLabel("Supporters")).toBeDisabled();
+  await allow.check();
+  await expect(page.getByText("No roles ticked: only Discord admins get the 4K button.")).toBeVisible();
+  await roles.getByLabel("Supporters").check();
+  await expect(page.getByText("No roles ticked")).toHaveCount(0);
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Settings saved.")).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel("Allow 4K requests")).toBeChecked();
+  await expect(page.getByRole("group", { name: "Roles allowed to request in 4K" }).getByLabel("Supporters")).toBeChecked();
+  const saved = await (await page.request.get("/api/v1/settings")).json();
+  expect(saved.request_4k).toBe(true);
+  expect(saved.request_4k_role_ids).toEqual(["1184392411049463868"]);
+});
+
 test("dashboard widgets can be hidden, moved, added back and reset", async ({ page }) => {
   await login(page);
   await expect(page.getByRole("link", { name: /Plex users\s*5/ })).toBeVisible({ timeout: 15_000 });

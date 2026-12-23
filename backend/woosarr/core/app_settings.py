@@ -114,6 +114,11 @@ class AppSettings(BaseModel):
     request_channel_id: str | None = Field(None, pattern=r"^\d{5,25}$")
     # Public only: the request command works only in request_channel_id.
     request_channel_only: bool = False
+    # 4K requests (Seerr's 4K Radarr/Sonarr): members with one of request_4k_role_ids (and Discord
+    # admins) get a "Request in 4K" button, for movies or shows Seerr has a default 4K server for.
+    # Seerr's own 4K permission still applies to the member's Seerr user.
+    request_4k: bool = False
+    request_4k_role_ids: list[str] = Field(default_factory=list, max_length=50)
 
     @model_validator(mode="after")
     def _public_needs_channel(self) -> AppSettings:

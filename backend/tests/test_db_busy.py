@@ -105,6 +105,28 @@ class LockedDatabaseTests(unittest.TestCase):
         self.assertEqual(self.c.patch("/api/v1/settings", json={"bot_status": "three"}).status_code, 200)
         self.assertEqual(open_busy(), [])
 
+    def test_a_request_doesnt_hold_the_lock_its_own_later_writes_need(self):
+        """Live 2026-12-23 (P14-29): creating a role waited 30 s and answered 503. The request's session
+        wrote the admin's last-seen time first and held SQLite's lock until the endpoint returned, while
+        the endpoint saved the new role through another connection, which waited for that lock."""
+        from woosarr.api.deps import AdminDep, DbDep
+
+        def other_connection_write(_principal: AdminDep, _db: DbDep) -> dict:
+            with self.h.app.state.db.session() as s:  # a service's own session, as create_role's run_db
+                s.execute(update(DbSession).values(user_agent="written elsewhere"))
+            return {"ok": True}
+
+        self.h.app.add_api_route("/api/v1/test-other-write", other_connection_write, methods=["POST"])
+        self.age_sessions()  # this request writes the last-seen time first
+        started = time.monotonic()
+        r = self.c.post("/api/v1/test-other-write")
+        self.assertEqual(r.status_code, 200, r.text)  # was 503 database_busy after the lock wait
+        self.assertLess(time.monotonic() - started, SHORT_MS / 1000)
+        with self.h.app.state.db.session() as s:
+            row = s.query(DbSession).one()
+            self.assertEqual(row.user_agent, "written elsewhere")
+            self.assertGreater(row.last_seen_at, utcnow() - timedelta(minutes=1))  # and the last-seen time saved
+
     def test_a_read_only_request_does_not_count_as_recovery(self):
         busy.refused("PATCH", "/x", "locked", "rid")
         self.assertEqual(self.c.get("/api/v1/status").status_code, 200)  # session is fresh: no write

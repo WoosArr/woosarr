@@ -690,9 +690,16 @@ test("libraries: create role lets the admin set the name", async ({ page }) => {
     await route.fulfill({ response: res, json: body });
   });
   const sent: Record<string, unknown>[] = [];
+  let answer: () => void = () => {};
+  const answered = new Promise<void>((resolve) => { answer = resolve; });
   await page.route("**/api/v1/discord/roles", async (route) => {
     sent.push(route.request().postDataJSON());
-    await route.fulfill({ status: 201, json: { role_id: "123456789012345678", name: "Film Club" } });
+    if (sent.length === 1) {
+      await answered;  // Discord is still answering while the test looks at the page
+      await route.fulfill({ status: 201, json: { role_id: "123456789012345678", name: "Film Club" } });
+    } else {
+      await route.fulfill({ status: 503, json: { error: "database_busy", detail: "The database is busy; try again in a few seconds." } });
+    }
   });
   await page.goto("/libraries");
   await page.getByRole("row", { name: /^Movies/ }).getByRole("button", { name: "Create role" }).click();
@@ -702,11 +709,20 @@ test("libraries: create role lets the admin set the name", async ({ page }) => {
   await expect(dialog.getByRole("checkbox", { name: /^Movies/ })).toBeChecked();
   await name.fill("Film Club");
   await dialog.getByRole("button", { name: "Create role" }).click();
+  // The dialog closes at once and says the role is on its way (owner 2026-12-23: no greyed-out wait).
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText("Creating the role Film Club in Discord… It shows up in the list in a moment.")).toBeVisible();
+  answer();
   await expect(page.getByText(/Created Film Club in Discord and mapped its libraries/)).toBeVisible();
   expect(sent).toHaveLength(1);
   expect(sent[0].name).toBe("Film Club");
   expect(sent[0].purpose).toBe("plain");
   expect((sent[0].library_ids as string[]).length).toBe(1);
+  // A failure arrives as a notice naming the role.
+  await page.getByRole("row", { name: /^Movies/ }).getByRole("button", { name: "Create role" }).click();
+  await page.getByRole("dialog", { name: "Create a role for Movies" }).getByRole("button", { name: "Create role" }).click();
+  await expect(page.getByText(/Couldn't create the role Plex · Movies: The database is busy/)).toBeVisible();
+  errors = errors.filter((e) => !e.includes("status of 503"));  // the browser logs the refusal this test asked for
 });
 
 test("mobile layout uses a drawer for navigation", async ({ page }) => {

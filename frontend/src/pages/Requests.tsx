@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { api, ApiError, type AppSettings, type ChannelOut, type RequestOut, type RoleOut, type SeerrStatus, type SeerrTest } from "../api";
 import { HiddenNote, useHideDeleted } from "../hidden";
 import { Icon } from "../icons";
+import { RoleInput } from "../RoleInput";
 import { Badge, Empty, ErrorBanner, Field, PageHead, Spinner, Switch, ago, useConfirm, useLoad, useToast, type Tone } from "../ui";
 
 const STATE: Record<string, [Tone, string]> = {
@@ -251,25 +252,15 @@ function SeerrForm({ current, onDone, onCancel }: { current: SeerrStatus; onDone
 
 // ---------------------------------------------------------------- Settings tab
 
-/** One list of role checkboxes for a 4K media type, with what an empty list means. */
+/** The roles for one 4K media type, with what an empty list means. */
 function RoleChecks({ title, roles, value, disabled, noServer, onChange }: {
   title: string; roles: RoleOut[]; value: string[]; disabled: boolean; noServer?: string | null; onChange: (ids: string[]) => void;
 }) {
   return (
     <div style={{ marginBottom: 8 }}>
-      <div className="small" style={{ fontWeight: 600, margin: "4px 0" }}>{title}</div>
-      <div className="chooser" role="group" style={disabled ? { opacity: 0.5 } : undefined} aria-disabled={disabled} aria-label={`Roles allowed to request ${title.toLowerCase()}`}>
-        {roles.map((r) => {
-          const on = value.includes(r.role_id);
-          return (
-            <label key={r.role_id} className="check">
-              <input type="checkbox" disabled={disabled} checked={on} onChange={() => onChange(on ? value.filter((x) => x !== r.role_id) : [...value, r.role_id])} />
-              <span>{r.name}</span>
-            </label>
-          );
-        })}
-      </div>
-      {!disabled && !value.length ? <span className="hint small muted">No roles ticked: only Discord admins get the 4K button for {title.replace(" in 4K", "").toLowerCase()}.</span> : null}
+      <div className="small" style={{ fontWeight: 600, margin: "4px 0" }} aria-hidden="true">{title}</div>
+      <RoleInput label={`Roles allowed to request ${title.charAt(0).toLowerCase()}${title.slice(1)}`} roles={roles} value={value} onChange={onChange} disabled={disabled} />
+      {!disabled && !value.length ? <span className="hint small muted">No roles chosen: only Discord admins get the 4K button for {title.replace(" in 4K", "").toLowerCase()}.</span> : null}
       {!disabled && noServer ? <span className="hint small muted" style={{ display: "block" }}>{noServer}</span> : null}
     </div>
   );
@@ -319,7 +310,7 @@ export function RequestSettings() {
   const current = v.request_role_ids ?? [];
   const movies4k = v.request_4k_movie_role_ids ?? [];
   const shows4k = v.request_4k_tv_role_ids ?? [];
-  const pickable = (roles.data ?? []).filter((r) => !r.managed && !r.deleted);
+  const pickable = roles.data ?? [];  // RoleInput offers only roles that can be picked; chosen ones keep their names
   const noServer = seerr.data?.configured && seerr.data.movie_4k === false && seerr.data.tv_4k === false;
   return (
     <div className="card settings" style={{ maxWidth: 720 }}>
@@ -340,17 +331,8 @@ export function RequestSettings() {
           <input type="checkbox" checked={!!v.request_all_members} onChange={(e) => set({ request_all_members: e.target.checked })} />
           <span><strong>All linked members</strong></span>
         </label>
-        <div className="chooser" style={v.request_all_members ? { opacity: 0.5 } : undefined} aria-disabled={!!v.request_all_members}>
-          {(roles.data ?? []).filter((r) => !r.managed && !r.deleted).map((r) => {
-            const on = current.includes(r.role_id);
-            return (
-              <label key={r.role_id} className="check">
-                <input type="checkbox" disabled={!!v.request_all_members} checked={on} onChange={() => set({ request_role_ids: on ? current.filter((x) => x !== r.role_id) : [...current, r.role_id] })} />
-                <span>{r.name}</span>
-              </label>
-            );
-          })}
-        </div>
+        <RoleInput label="Roles allowed to request" roles={roles.data ?? []} value={current} disabled={!!v.request_all_members}
+                   onChange={(ids) => set({ request_role_ids: ids })} />
       </fieldset>
       <fieldset className="plain">
         <legend className="small" style={{ fontWeight: 600 }}>4K requests</legend>

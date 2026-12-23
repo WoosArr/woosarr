@@ -58,6 +58,7 @@ FLAG_GATEWAY_GUILD_MEMBERS = 1 << 14
 FLAG_GATEWAY_GUILD_MEMBERS_LIMITED = 1 << 15
 LINK_POLL_SECONDS = 2
 KEEP_WARM_SECONDS = 60  # keep a connection to Discord's API open (answers must arrive within 3 s)
+ROLE_REPAIR_EVERY = 15  # keep-warm rounds (minutes) between role cache checks (repair_role_cache)
 LINK_TIMEOUT_SECONDS = 300
 DISCONNECT_GRACE_SECONDS = 60
 
@@ -279,6 +280,7 @@ class WooSarrBot(discord.Client):
 
     async def _keep_warm(self) -> None:
         """A tiny request every minute keeps a connection to Discord open (and the clock estimate fresh)."""
+        rounds = 0
         while not self.is_closed():
             await asyncio.sleep(KEEP_WARM_SECONDS)
             try:
@@ -288,6 +290,14 @@ class WooSarrBot(discord.Client):
                 raise
             except Exception as exc:  # noqa: BLE001 - next minute tries again
                 log.debug("discord keep-warm request failed: %s", exc)
+            rounds += 1
+            if rounds % ROLE_REPAIR_EVERY == 0:
+                try:
+                    await self.service.repair_role_cache()
+                except asyncio.CancelledError:
+                    raise
+                except Exception:  # the next round tries again
+                    log.exception("discord role cache check failed")
 
     async def close(self) -> None:
         if self._warm_task is not None:
@@ -655,7 +665,22 @@ class _GuildFeatures:
             raise DiscordConfigError("Discord refused to create the role (Manage Roles missing?)") from exc
         await self.run_db(cache.upsert_role, _role(role))
         log.info("discord role created %s (%s)", role.name, role.id)
+        await self.repair_role_cache(also=role)  # anything else a failed role event left out
         return str(role.id), role.name
+
+    async def repair_role_cache(self, also: discord.Role | None = None) -> dict[str, list[str]]:
+        """Compare the role cache with the server's roles as the bot holds them (no Discord API call) and
+        fix what differs: a role event that failed would otherwise stay missing until a full reconnect.
+        Runs after creating a role (also: that role, which discord.py only adds to guild.roles when
+        Discord's create event arrives) and every ROLE_REPAIR_EVERY minutes."""
+        try:
+            guild = self._guild()
+        except DiscordConfigError:
+            return {"added": [], "changed": [], "gone": []}
+        roles = {r.id: r for r in guild.roles if not r.is_default()}
+        if also is not None:
+            roles.setdefault(also.id, also)
+        return await self.run_db(cache.repair_roles, [_role(r) for r in roles.values()])
 
     async def list_emojis(self) -> list[dict[str, object]]:
         """The server's custom emoji, for the reaction post picker."""

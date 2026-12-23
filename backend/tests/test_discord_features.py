@@ -187,6 +187,7 @@ class FakeGuild:
         self.text_channels = [self.channel]
         self.created_roles = []
         self.emojis = []
+        self.roles = []  # as discord.py holds them: a created role arrives with Discord's create event
 
     def get_role(self, rid):
         return SimpleNamespace(position=self._roles[rid]) if rid in self._roles else None
@@ -199,7 +200,8 @@ class FakeGuild:
 
     async def create_role(self, name, mentionable=False, reason=None, colour=None):
         role = SimpleNamespace(id=4242 + len(self.created_roles), name=name,
-                               color=SimpleNamespace(value=colour.value if colour else 0), position=1, managed=False)
+                               color=SimpleNamespace(value=colour.value if colour else 0), position=1, managed=False,
+                               is_default=lambda: False)
         self.created_roles.append(role)
         return role
 
@@ -263,6 +265,36 @@ class GuildFeatureTests(GuildMixin, Base):
         self.assertEqual(guild.created_roles[0].color.value, 0x9B59B6)
         emojis = self.fire(self.svc.list_emojis())
         self.assertEqual(emojis[0]["text"], "<:plex:123456>")
+
+    def test_role_cache_repair_adds_missed_roles_and_keeps_a_just_created_one(self):
+        """Live 2026-12-23 (P14-29): the create event for a new role failed on a locked database and the
+        role never reached WooSarr. The cache is now compared with the guild's roles and fixed."""
+        from woosarr.db.models import DiscordRole
+        from woosarr.services import discord_cache
+
+        def role(rid, name, position=1):
+            return SimpleNamespace(id=rid, name=name, color=SimpleNamespace(value=0), position=position, managed=False,
+                                   is_default=lambda: False)
+
+        guild = FakeGuild(perms(manage_roles=True))
+        self.attach(guild)
+        with self.db.session() as s:
+            discord_cache.upsert_role(s, discord_cache.RoleData("701", "Movies", 0, 2, False))
+            discord_cache.upsert_role(s, discord_cache.RoleData("702", "Old", 0, 3, False))
+        guild.roles = [role(701, "Films", 2), role(703, "Four")]  # renamed, missed, and 702 deleted
+        with self.assertLogs("woosarr.discord", "INFO") as logs:
+            result = self.fire(self.svc.repair_role_cache())
+        self.assertEqual(result, {"added": ["Four"], "changed": ["Films"], "gone": ["Old"]})
+        self.assertIn("discord role cache repaired: added Four, changed Films, gone Old", "\n".join(logs.output))
+        with self.db.session() as s:
+            self.assertEqual({r.role_id: (r.name, r.deleted) for r in s.query(DiscordRole)},
+                             {"701": ("Films", False), "702": ("Old", True), "703": ("Four", False)})
+        self.assertEqual(self.fire(self.svc.repair_role_cache()), {"added": [], "changed": [], "gone": []})
+        rid, _name = self.fire(self.svc.create_role("Fresh"))  # not in guild.roles yet: kept, not marked gone
+        with self.db.session() as s:
+            self.assertFalse(s.get(DiscordRole, rid).deleted)
+        guild.roles = []  # Discord sent nothing: keep the cache rather than mark everything gone
+        self.assertEqual(self.fire(self.svc.repair_role_cache())["gone"], [])
 
     def test_create_role_requires_permission(self):
         guild = FakeGuild(perms())

@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 
 from woosarr.db.models import AdminUser, ApiKey, utcnow
 from woosarr.db.models import Session as DbSession
-from woosarr.db.session import try_write
+from woosarr.db.session import commit_now, try_write
 
 SESSION_COOKIE = "woosarr_session"
 CSRF_HEADER = "X-CSRF-Token"
@@ -161,11 +161,12 @@ def resolve_session(
     if user is None or not user.is_active:
         session.delete(row)
         return None
-    # Write at most once a minute to keep reads cheap.
-    if now - row.last_seen_at > timedelta(minutes=1):
-        # Best effort (db/session.py try_write): not worth failing or holding up a page for.
-        try_write(session, update(DbSession).where(DbSession.id_hash == row.id_hash).values(last_seen_at=now),
-                  "session last-seen time")
+    # Write at most once a minute to keep reads cheap. Best effort (db/session.py try_write): not worth
+    # failing or holding up a page for; committed at once so the request doesn't hold the write lock.
+    if now - row.last_seen_at > timedelta(minutes=1) and try_write(
+            session, update(DbSession).where(DbSession.id_hash == row.id_hash).values(last_seen_at=now),
+            "session last-seen time"):
+        commit_now(session)
     return row, user
 
 
@@ -219,8 +220,9 @@ def resolve_api_key(session: Session, raw: str) -> tuple[ApiKey, AdminUser] | No
     if user is None or not user.is_active:
         return None
     now = utcnow()
-    if row.last_used_at is None or now - row.last_used_at > timedelta(minutes=1):
-        try_write(session, update(ApiKey).where(ApiKey.id == row.id).values(last_used_at=now), "API key last-used time")
+    if (row.last_used_at is None or now - row.last_used_at > timedelta(minutes=1)) and try_write(
+            session, update(ApiKey).where(ApiKey.id == row.id).values(last_used_at=now), "API key last-used time"):
+        commit_now(session)  # don't hold the write lock for the rest of the request
     return row, user
 
 

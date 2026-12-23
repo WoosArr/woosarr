@@ -4,7 +4,12 @@ All notable changes. Versions follow [semver](https://semver.org); images are pu
 
 ## [Unreleased]
 
+### Fixed
+- Creating a Discord role could wait 30 seconds and fail with "database busy", leaving the role in Discord but not in WooSarr's role list. It happened whenever the page had been open for over a minute: the request saved the admin's "last seen" time and kept the database locked against its own next write. That time is now saved straight away. The same could hit other pages that save through a second connection.
+- A role whose Discord event was missed now shows up anyway: WooSarr compares its role list with Discord's every 15 minutes and after creating a role, and fixes what differs (it used to wait for the bot's next full reconnect).
+
 ### Changed
+- The *Create a Discord role* dialog closes as soon as you press **Create role**; a notice says the role is being created, and another says when it's done (or why it failed).
 - Role lists in Settings (admin roles, linking by username, Plex Invites, who may request, 4K movies and shows) are now a compact field like an email's "To:" line: type part of a role's name and pick it, and × (or Backspace) removes one. The grids of checkboxes took a lot of room on servers with many roles.
 
 ### Added

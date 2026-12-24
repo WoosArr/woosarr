@@ -36,6 +36,20 @@ async function saveLayout(page: Page) {
   ]);
 }
 
+/** Add a role to a role field (RoleInput): type part of its name, pick it from the suggestions. */
+async function pickRole(page: Page, field: string, typed: string, name: string) {
+  const box = page.getByRole("combobox", { name: field, exact: true });
+  await box.click();
+  await box.fill(typed);
+  await page.getByRole("listbox", { name: `${field}: suggestions` }).getByRole("option", { name, exact: true }).click();
+}
+
+/** The roles chosen in a role field, as shown on its chips. */
+async function chosen(page: Page, field: string): Promise<string[]> {
+  return (await page.getByRole("list", { name: `${field}: chosen` }).getByRole("listitem").allTextContents())
+    .map((t) => t.replace(/×$/, "").trim());
+}
+
 /** The signed-in session's CSRF token, for writes made with page.request. */
 async function csrf(page: Page): Promise<string> {
   return (await (await page.request.get("/api/v1/auth/status")).json()).csrf_token as string;
@@ -255,7 +269,7 @@ test("settings tabs: username linking limited to a role", async ({ page }) => {
   await page.goto("/settings?tab=linking");
   const picker = page.getByRole("group", { name: /link by typing a Plex username/ });
   await picker.getByRole("checkbox", { name: /All members/ }).uncheck();
-  await picker.getByRole("checkbox").nth(1).check();
+  await pickRole(page, "Roles allowed to link by typing a Plex username", "fan", "Series Fans");
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText("Settings saved.")).toBeVisible();
   const saved = await (await page.request.get("/api/v1/settings")).json();
@@ -267,12 +281,12 @@ test("settings tabs: username linking limited to a role", async ({ page }) => {
   expect(legends.slice(0, 3)).toEqual(["Admin roles", "Who may link by typing a Plex username (unverified)", "Plex Invites"]);
   const admins = page.getByRole("group", { name: "Admin roles" });
   await expect(admins.getByRole("checkbox", { name: /All members/ })).toHaveCount(0);
-  await expect(admins.getByRole("checkbox").first()).not.toBeChecked();  // none by default: Discord permissions decide
-  await admins.getByRole("checkbox").first().check();
+  expect(await chosen(page, "Admin roles")).toEqual([]);  // none by default: Discord permissions decide
+  await pickRole(page, "Admin roles", "mod", "Moderators");
   await page.getByRole("button", { name: "Save" }).click();
   // Wait for the saved value: the "Settings saved." toast from the save above may still be showing.
   await expect.poll(async () => (await (await page.request.get("/api/v1/settings")).json()).admin_role_ids).toHaveLength(1);
-  await admins.getByRole("checkbox").first().uncheck();
+  await admins.getByRole("button", { name: "Remove Moderators" }).click();
   await page.getByRole("button", { name: "Save" }).click();
   await expect.poll(async () => (await (await page.request.get("/api/v1/settings")).json()).admin_role_ids).toEqual([]);
   await expect(page.getByLabel("When a member unlinks themselves")).toBeVisible();
@@ -459,6 +473,52 @@ test("request command name can be renamed but not to a reserved name", async ({ 
   await expect(page.getByText("Connect Seerr on the")).toBeVisible();
 });
 
+test("4K requests: off by default, then allowed for chosen roles, movies and shows apart", async ({ page }) => {
+  await login(page);
+  await page.goto("/settings?tab=requests");
+  const allow = page.getByLabel("Allow 4K requests");
+  const movies = page.getByRole("combobox", { name: "Roles allowed to request movies in 4K" });
+  const shows = page.getByRole("combobox", { name: "Roles allowed to request shows in 4K" });
+  await expect(allow).not.toBeChecked();
+  await expect(movies).toBeDisabled();
+  await expect(shows).toBeDisabled();
+  await allow.check();
+  await expect(page.getByText("No roles chosen: only Discord admins get the 4K button for movies.")).toBeVisible();
+  await expect(page.getByText("No roles chosen: only Discord admins get the 4K button for shows.")).toBeVisible();
+  // Keyboard: typing narrows the suggestions, arrows and Enter pick, Backspace removes the last chip.
+  await movies.click();
+  await movies.fill("s");
+  const suggestions = page.getByRole("listbox", { name: "Roles allowed to request movies in 4K: suggestions" });
+  await expect(suggestions.getByRole("option")).toHaveText(["Series Fans", "Supporters", "Moderators"]);
+  await movies.press("ArrowDown");
+  await movies.press("Enter");
+  expect(await chosen(page, "Roles allowed to request movies in 4K")).toEqual(["Supporters"]);
+  await expect(movies).toHaveValue("");
+  await movies.fill("anime");
+  await movies.press("Enter");
+  expect(await chosen(page, "Roles allowed to request movies in 4K")).toEqual(["Supporters", "Anime Club"]);
+  await movies.press("Backspace");
+  expect(await chosen(page, "Roles allowed to request movies in 4K")).toEqual(["Supporters"]);
+  await movies.fill("zzz");
+  await expect(suggestions.getByText("No role matches")).toBeVisible();
+  await movies.press("Escape");
+  await expect(suggestions).toHaveCount(0);
+  await movies.fill("");
+  await movies.press("Escape");  // an open list covers the field below it, as dropdowns do
+  await pickRole(page, "Roles allowed to request shows in 4K", "series", "Series Fans");
+  await expect(page.getByText("No roles chosen")).toHaveCount(0);
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Settings saved.")).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel("Allow 4K requests")).toBeChecked();
+  expect(await chosen(page, "Roles allowed to request movies in 4K")).toEqual(["Supporters"]);
+  expect(await chosen(page, "Roles allowed to request shows in 4K")).toEqual(["Series Fans"]);
+  const saved = await (await page.request.get("/api/v1/settings")).json();
+  expect(saved.request_4k).toBe(true);
+  expect(saved.request_4k_movie_role_ids).toEqual(["1184392411049463868"]);
+  expect(saved.request_4k_tv_role_ids).toEqual(["1184392162903261244"]);
+});
+
 test("dashboard widgets can be hidden, moved, added back and reset", async ({ page }) => {
   await login(page);
   await expect(page.getByRole("link", { name: /Plex users\s*5/ })).toBeVisible({ timeout: 15_000 });
@@ -630,9 +690,16 @@ test("libraries: create role lets the admin set the name", async ({ page }) => {
     await route.fulfill({ response: res, json: body });
   });
   const sent: Record<string, unknown>[] = [];
+  let answer: () => void = () => {};
+  const answered = new Promise<void>((resolve) => { answer = resolve; });
   await page.route("**/api/v1/discord/roles", async (route) => {
     sent.push(route.request().postDataJSON());
-    await route.fulfill({ status: 201, json: { role_id: "123456789012345678", name: "Film Club" } });
+    if (sent.length === 1) {
+      await answered;  // Discord is still answering while the test looks at the page
+      await route.fulfill({ status: 201, json: { role_id: "123456789012345678", name: "Film Club" } });
+    } else {
+      await route.fulfill({ status: 503, json: { error: "database_busy", detail: "The database is busy; try again in a few seconds." } });
+    }
   });
   await page.goto("/libraries");
   await page.getByRole("row", { name: /^Movies/ }).getByRole("button", { name: "Create role" }).click();
@@ -642,11 +709,20 @@ test("libraries: create role lets the admin set the name", async ({ page }) => {
   await expect(dialog.getByRole("checkbox", { name: /^Movies/ })).toBeChecked();
   await name.fill("Film Club");
   await dialog.getByRole("button", { name: "Create role" }).click();
+  // The dialog closes at once and says the role is on its way (owner 2026-12-23: no greyed-out wait).
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText("Creating the role Film Club in Discord… It shows up in the list in a moment.")).toBeVisible();
+  answer();
   await expect(page.getByText(/Created Film Club in Discord and mapped its libraries/)).toBeVisible();
   expect(sent).toHaveLength(1);
   expect(sent[0].name).toBe("Film Club");
   expect(sent[0].purpose).toBe("plain");
   expect((sent[0].library_ids as string[]).length).toBe(1);
+  // A failure arrives as a notice naming the role.
+  await page.getByRole("row", { name: /^Movies/ }).getByRole("button", { name: "Create role" }).click();
+  await page.getByRole("dialog", { name: "Create a role for Movies" }).getByRole("button", { name: "Create role" }).click();
+  await expect(page.getByText(/Couldn't create the role Plex · Movies: The database is busy/)).toBeVisible();
+  errors = errors.filter((e) => !e.includes("status of 503"));  // the browser logs the refusal this test asked for
 });
 
 test("mobile layout uses a drawer for navigation", async ({ page }) => {

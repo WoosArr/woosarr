@@ -498,6 +498,27 @@
             "title": "Reconcile Interval Minutes",
             "type": "integer"
           },
+          "request_4k": {
+            "default": false,
+            "title": "Request 4K",
+            "type": "boolean"
+          },
+          "request_4k_movie_role_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Request 4K Movie Role Ids",
+            "type": "array"
+          },
+          "request_4k_tv_role_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Request 4K Tv Role Ids",
+            "type": "array"
+          },
           "request_all_members": {
             "default": true,
             "title": "Request All Members",
@@ -4371,6 +4392,11 @@
             "title": "Id",
             "type": "integer"
           },
+          "is4k": {
+            "default": false,
+            "title": "Is4K",
+            "type": "boolean"
+          },
           "media_type": {
             "enum": [
               "movie",
@@ -4934,6 +4960,28 @@
             ],
             "title": "Last Ok At"
           },
+          "movie_4k": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Movie 4K"
+          },
+          "tv_4k": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tv 4K"
+          },
           "url": {
             "anyOf": [
               {
@@ -4974,9 +5022,19 @@
             "title": "Admin",
             "type": "string"
           },
+          "movie_4k": {
+            "default": false,
+            "title": "Movie 4K",
+            "type": "boolean"
+          },
           "plex_users": {
             "title": "Plex Users",
             "type": "integer"
+          },
+          "tv_4k": {
+            "default": false,
+            "title": "Tv 4K",
+            "type": "boolean"
           },
           "url": {
             "title": "Url",
@@ -5700,7 +5758,7 @@
   },
   "info": {
     "title": "WooSarr",
-    "version": "1.2.7"
+    "version": "1.3.0"
   },
   "openapi": "3.1.0",
   "paths": {

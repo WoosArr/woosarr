@@ -13,6 +13,8 @@ const SETTING_NAMES: Record<string, string> = {
   admin_role_ids: "Admin roles",
   verified_role_id: "Verified link role", unverified_role_id: "Unverified link role", linked_role_id: "Linked role",
   invite_role_ids: "Plex Invites (roles allowed to /invite)", request_role_ids: "Roles allowed to request",
+  request_4k_movie_role_ids: "Roles allowed to request movies in 4K",
+  request_4k_tv_role_ids: "Roles allowed to request shows in 4K",
   username_link_role_ids: "Roles allowed to link by typing a username",
 };
 
@@ -240,27 +242,29 @@ export function CreateRoleModal({ libraries, onClose, onCreated, initialName = "
   const [name, setName] = useState(initialName);
   const [color, setColor] = useState("#7c3aed");
   const [libs, setLibs] = useState<Set<string>>(new Set(initialLibraries));
-  const [busy, setBusy] = useState(false);
   const toast = useToast();
+  // The dialog closes straight away and a notice says the role is on its way; the result follows as
+  // another notice, and the list reloads with the new role (owner 2026-12-23: no greyed-out wait).
   const create = async () => {
-    setBusy(true);
+    const wanted = name.trim();
+    const mapped = [...libs];
+    onClose();
+    toast.info(`Creating the role ${wanted} in Discord… It shows up in the list in a moment.`);
     try {
       const r = await api.post<RoleCreated>("/api/v1/discord/roles", {
-        name: name.trim(), purpose: "plain", library_ids: [...libs], color: parseInt(color.slice(1), 16),
+        name: wanted, purpose: "plain", library_ids: mapped, color: parseInt(color.slice(1), 16),
       });
-      toast.ok(`Created ${r.name} in Discord${libs.size ? " and mapped its libraries. A sync has been queued." : "."}`);
+      toast.ok(`Created ${r.name} in Discord${mapped.length ? " and mapped its libraries. A sync has been queued." : "."}`);
       onCreated(r);
     } catch (e) {
-      toast.error(e);
-    } finally {
-      setBusy(false);
+      toast.error(new Error(`Couldn't create the role ${wanted}: ${e instanceof Error ? e.message : String(e)}`));
     }
   };
   return (
     <Modal title={title} onClose={onClose} actions={
       <>
         <button className="btn" onClick={onClose}>Cancel</button>
-        <button className="btn primary" disabled={!name.trim() || busy} onClick={() => void create()}>{busy ? "Creating…" : "Create role"}</button>
+        <button className="btn primary" disabled={!name.trim()} onClick={() => void create()}>Create role</button>
       </>
     }>
       <div className="stack">

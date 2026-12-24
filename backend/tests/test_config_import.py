@@ -60,7 +60,7 @@ def source_app() -> AppHarness:
                                 options=[{"emoji": "🎬", "role_id": "801", "label": "Movie Night"},
                                          {"emoji": "🧸", "role_id": "802", "label": "Kids Club"}]),
                    MediaRequest(seerr_request_id=7, discord_user_id="501", seerr_user_id=3, media_type="movie",
-                                tmdb_id=603, title="The Matrix", status="available"),
+                                tmdb_id=603, title="The Matrix", status="available", is4k=True),
                    AdminUser(username="bob", password_hash="$argon2id$v=19$m=1,t=1,p=1$c2FsdA$aGFzaA"),
                    provider])
         s.flush()
@@ -138,7 +138,7 @@ class ImportTests(unittest.TestCase):
             self.assertEqual(s.query(OidcIdentity).one().admin_user_id, s.query(AdminUser).filter_by(username="admin").one().id)
             bob = s.query(AdminUser).filter_by(username="bob").one()
             self.assertTrue(bob.password_hash.startswith("$argon2"))
-            self.assertEqual(s.query(MediaRequest).one().title, "The Matrix")
+            self.assertEqual((s.query(MediaRequest).one().title, s.query(MediaRequest).one().is4k), ("The Matrix", True))
             self.assertTrue(s.query(AuditLog).filter_by(action="plex_signed_in").count() == 0)
             self.assertGreaterEqual(s.query(AuditLog).filter_by(action="first_admin_created").count(), 2)
             st = app_settings.load(s)
@@ -291,6 +291,18 @@ class ImportTests(unittest.TestCase):
         with self.db() as s:
             self.assertEqual(kv.get(s, "seerr.config"), {"url": "http://seerr:5055", "version": "2.0.0", "admin": "boss"})
         self.assertEqual(self.c.get("/api/v1/requests/seerr").status_code, 200)
+
+    def test_settings_renamed_since_the_export_come_across(self):
+        doc = json.loads(json.dumps(self.doc))
+        app = doc["parts"]["settings"]["app"]
+        for k in ("request_4k_movie_role_ids", "request_4k_tv_role_ids"):
+            app.pop(k, None)
+        app["request_4k_role_ids"] = ["801"]  # the first 4K build had one list for movies and shows
+        r = self.c.post("/api/v1/config/import", json={"file": doc, "parts": ["settings"]})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertNotIn("left out", r.text)
+        st = self.c.get("/api/v1/settings").json()
+        self.assertEqual((st["request_4k_movie_role_ids"], st["request_4k_tv_role_ids"]), (["801"], ["801"]))
 
     def test_read_only_keys_and_anonymous_callers_cannot_import(self):
         key = self.c.post("/api/v1/api-keys", json={"name": "diag", "scope": "read"}).json()["key"]

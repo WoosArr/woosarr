@@ -26,6 +26,9 @@ class SeerrStatus(BaseModel):
     detail: str | None
     last_ok_at: float | None = None
     command_registered: str | None = None  # name the bot registered, None if not (yet)
+    # Whether Seerr has a default 4K server for movies / shows (None: not connected or not answering).
+    movie_4k: bool | None = None
+    tv_4k: bool | None = None
 
 
 class SeerrIn(BaseModel):
@@ -40,6 +43,8 @@ class SeerrTest(BaseModel):
     admin: str
     users: int
     plex_users: int
+    movie_4k: bool = False  # Seerr has a default 4K Radarr
+    tv_4k: bool = False  # Seerr has a default 4K Sonarr
 
 
 class RequestOut(BaseModel):
@@ -51,6 +56,7 @@ class RequestOut(BaseModel):
     year: str
     seasons: list[int]
     status: str
+    is4k: bool = False  # a request for the 4K copy (Seerr's 4K Radarr/Sonarr)
     discord_user_id: str
     discord_name: str | None
     plex_username: str | None

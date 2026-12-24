@@ -217,6 +217,7 @@ class RequestIn(_M):
     channel_id: Snowflake | None = None
     message_id: Snowflake | None = None
     retries: int = 0
+    is4k: bool = False  # files from before 4K requests have none
     created_at: datetime | None = None
     updated_at: datetime | None = None
     checked_at: datetime | None = None
@@ -432,8 +433,9 @@ class _Run:
         assert part is not None
         current = app_settings.load(self.s).model_dump()
         known = set(app_settings.AppSettings.model_fields)
-        incoming = {k: v for k, v in part.app.items() if k in known}
-        unknown = sorted(set(part.app) - known)
+        app = app_settings.upgrade(part.app)  # files from before a setting was renamed
+        incoming = {k: v for k, v in app.items() if k in known}
+        unknown = sorted(set(app) - known)
         if unknown:
             self.warn(f"Settings this WooSarr doesn't have were left out: {', '.join(unknown[:8])}.")
         merged = current | incoming

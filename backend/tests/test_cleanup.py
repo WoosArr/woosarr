@@ -56,7 +56,8 @@ class Base(unittest.TestCase):
             kv.put(s, LAYOUT, [{"id": "library_access", "filter": {"libraries": ["36"]}},
                                {"id": "library_access-2", "filter": {"libraries": ["1", "36"]}},
                                {"id": "role_members", "filter": {"roles": [TV, MOVIES]}}])
-            app_settings.update(s, {"dry_run": False, "request_role_ids": [TV], "verified_role_id": TV})
+            app_settings.update(s, {"dry_run": False, "request_role_ids": [TV], "request_4k_movie_role_ids": [TV, MOVIES],
+                                     "verified_role_id": TV})
         self.sync = SyncService(self.db, lambda: self.gw)
 
     def tearDown(self):
@@ -136,6 +137,7 @@ class DeletedRoleTests(Base):
             self.assertEqual(s.scalars(select(RoleLibrary).where(RoleLibrary.role_id == TV)).all(), [])
             st = app_settings.load(s)
             self.assertEqual((st.request_role_ids, st.verified_role_id), ([], None))
+            self.assertEqual(st.request_4k_movie_role_ids, [MOVIES])
             self.assertEqual([o["role_id"] for o in s.get(ReactionPost, 1).options], [MOVIES])
             self.assertEqual(kv.get(s, LAYOUT)[2]["filter"], {"roles": [MOVIES]})
         (entry,) = self.audit("role_removed")

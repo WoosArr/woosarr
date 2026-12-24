@@ -20,6 +20,20 @@ KEY = "app"
 FIXED_COMMANDS = frozenset({"link", "unlink", "invite", "help"})
 
 
+def upgrade(doc: dict[str, Any]) -> dict[str, Any]:
+    """Settings renamed since they were stored or exported, in their current names. Unknown keys are
+    refused (extra="forbid"), so a stored document with an old name would no longer load.
+    request_4k_role_ids (one list, develop 2026-12-23) -> request_4k_movie_role_ids and
+    request_4k_tv_role_ids (owner 2026-12-23: separate roles for 4K movies and shows)."""
+    if "request_4k_role_ids" not in doc:
+        return doc
+    doc = dict(doc)
+    old = doc.pop("request_4k_role_ids")
+    doc.setdefault("request_4k_movie_role_ids", old)
+    doc.setdefault("request_4k_tv_role_ids", old)
+    return doc
+
+
 class AppSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -114,6 +128,17 @@ class AppSettings(BaseModel):
     request_channel_id: str | None = Field(None, pattern=r"^\d{5,25}$")
     # Public only: the request command works only in request_channel_id.
     request_channel_only: bool = False
+    # 4K requests (Seerr's 4K Radarr/Sonarr): members with one of request_4k_movie_role_ids (movies) or
+    # request_4k_tv_role_ids (shows), and Discord admins, get a "Request in 4K" button, for the types
+    # Seerr has a default 4K server for. Seerr's own 4K permission still applies to the member's Seerr user.
+    request_4k: bool = False
+    request_4k_movie_role_ids: list[str] = Field(default_factory=list, max_length=50)
+    request_4k_tv_role_ids: list[str] = Field(default_factory=list, max_length=50)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _renamed(cls, data: Any) -> Any:
+        return upgrade(data) if isinstance(data, dict) else data
 
     @model_validator(mode="after")
     def _public_needs_channel(self) -> AppSettings:

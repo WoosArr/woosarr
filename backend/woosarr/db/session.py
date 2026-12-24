@@ -64,6 +64,20 @@ def try_write(session: Session, stmt, what: str) -> bool:
     return True
 
 
+def commit_now(session: Session) -> None:
+    """Commit what the session wrote so far, so it stops holding SQLite's write lock.
+
+    A request's own session stays open until the endpoint returns. If it wrote at the start (an admin
+    session's last-seen time) and the endpoint then writes through another connection (a service's own
+    session, `run_db`, a Discord event handler), that write waited 30 s for a lock its own request held
+    and failed (live 2026-12-23: creating a role answered 503 "database busy", the role never reached
+    WooSarr; P14-29).
+    """
+    session.commit()
+    if session.info.pop(WROTE, False):
+        busy.write_committed()
+
+
 def alembic_config(engine: Engine) -> Config:
     cfg = Config()
     cfg.set_main_option("script_location", str(MIGRATIONS_DIR))

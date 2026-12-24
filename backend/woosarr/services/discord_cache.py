@@ -112,6 +112,36 @@ def member_left(session: Session, discord_user_id: str) -> str | None:
     return pid
 
 
+def repair_roles(session: Session, roles: Iterable[RoleData]) -> dict[str, list[str]]:
+    """Bring the role cache in line with the guild's roles as the bot holds them, touching only what
+    differs. A role event that failed (live 2026-12-23: a new role's create event hit a locked database)
+    otherwise stayed missing until the bot fully reconnected. Returns the names added, changed, gone."""
+    roles = list(roles)
+    if not roles:
+        return {"added": [], "changed": [], "gone": []}
+    cached = {r.role_id: r for r in session.scalars(select(DiscordRole))}
+    added, changed = [], []
+    for r in roles:
+        row = cached.get(r.role_id)
+        if row is None or row.deleted:
+            added.append(r.name)
+        elif (row.name, row.color, row.position, row.managed) != (r.name, r.color, r.position, r.managed):
+            changed.append(r.name)
+        else:
+            continue
+        upsert_role(session, r)
+    present = {r.role_id for r in roles}
+    gone = []
+    for row in cached.values():
+        if row.role_id not in present and not row.deleted:
+            row.deleted = True
+            gone.append(row.name)
+    if added or changed or gone:
+        log.info("discord role cache repaired: added %s, changed %s, gone %s", ", ".join(added) or "none",
+                 ", ".join(changed) or "none", ", ".join(gone) or "none")
+    return {"added": added, "changed": changed, "gone": gone}
+
+
 def full_sync(session: Session, roles: Iterable[RoleData], members: Iterable[MemberData]) -> None:
     """Replace the cache with a complete guild snapshot (on connect / reconnect)."""
     role_ids = set()

@@ -4,6 +4,21 @@ All notable changes. Versions follow [semver](https://semver.org); images are pu
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-23
+
+Feature release: 4K requests through Seerr for the roles you choose, compact role fields in Settings instead of checkbox grids, and a fix for creating Discord roles (it could hang for 30 seconds and the role didn't appear). The database updates itself on the first start. Update by pulling `latest` (or `1.3.0`).
+
+### Fixed
+- Creating a Discord role could wait 30 seconds and fail with "database busy", leaving the role in Discord but not in WooSarr's role list. It happened whenever the page had been open for over a minute: the request saved the admin's "last seen" time and kept the database locked against its own next write. That time is now saved straight away. The same could hit other pages that save through a second connection.
+- A role whose Discord event was missed now shows up anyway: WooSarr compares its role list with Discord's every 15 minutes and after creating a role, and fixes what differs (it used to wait for the bot's next full reconnect).
+
+### Changed
+- The *Create a Discord role* dialog closes as soon as you press **Create role**; a notice says the role is being created, and another says when it's done (or why it failed).
+- Role lists in Settings (admin roles, linking by username, Plex Invites, who may request, 4K movies and shows) are now a compact field like an email's "To:" line: type part of a role's name and pick it, and × (or Backspace) removes one. The grids of checkboxes took a lot of room on servers with many roles.
+
+### Added
+- 4K requests: members with a role you choose (Settings → Requests → 4K requests; movies and shows have separate role lists) get a **Request in 4K** button on the request card, which sends the request to Seerr's 4K Radarr or Sonarr. The card shows the title's 4K status, the season menu says which seasons are missing in 4K, and replies, DMs and public posts say "in 4K". Members without the role never see it. Off by default; it needs a default 4K server in Seerr and Seerr's own *Request 4K* permission. The Requests page marks 4K requests, and the Integrations page shows which 4K servers Seerr has.
+
 ## [1.2.7] - 2026-12-17
 
 Maintenance release with no changes to the app since 1.2.6: the web UI's build tool is updated, and the TrueNAS catalog app is on the default branch. The image works the same as 1.2.6. Update by pulling `latest` (or `1.2.7`).

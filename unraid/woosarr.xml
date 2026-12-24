@@ -25,11 +25,11 @@
 - **Web UI on port 31337:** customizable dashboard, alerts, live logs, light/dark themes and colour-vision palettes, admin sign-in with a password or single sign-on (Okta, Entra ID, Google, ADFS, any OIDC provider).
 
 Setup: open the WebUI with the first-run setup code from the container log. Documentation: https://github.com/WoosArr/woosarr</Overview>
-  <Changes>### 1.2.7 (2026-12-17)
-Maintenance release with no changes to the app since 1.2.6: the web UI's build tool is updated, and the TrueNAS catalog app is on the default branch. The image works the same as 1.2.6. Update by pulling `latest` (or `1.2.7`).
+  <Changes>### 1.3.0 (2026-12-23)
+Feature release: 4K requests through Seerr for the roles you choose, compact role fields in Settings instead of checkbox grids, and a fix for creating Discord roles (it could hang for 30 seconds and the role didn't appear). The database updates itself on the first start. Update by pulling `latest` (or `1.3.0`).
 
 Full changelog: https://github.com/WoosArr/woosarr/blob/main/CHANGELOG.md</Changes>
-  <Date>2026-12-17</Date>
+  <Date>2026-12-23</Date>
   <Requires>A Plex server you own (WooSarr signs in as the owner) and a Discord bot application with the Server Members Intent turned on. Seerr is optional (for /request).</Requires>
   <ExtraSearchTerms>plex discord roles libraries sharing access bot seerr overseerr jellyseerr invite</ExtraSearchTerms>
   <License>AGPL-3.0</License>

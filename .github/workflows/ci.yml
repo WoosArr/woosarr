@@ -44,7 +44,11 @@ jobs:
       - name: Test
         run: python -m pytest -q
       - name: Dependency audit (pip-audit)
-        run: pip-audit --skip-editable
+        # CVE-2026-137940 (Pillow 13.0.0, ImageMath divide/modulo crash; moderate): no fixed release
+        # yet, and WooSarr doesn't use ImageMath. Skipped here only (owner 2026-12-23, P14-28) so
+        # develop can build; the daily security job still reports it and bumps Pillow once a fix
+        # ships. Remove this ignore then.
+        run: pip-audit --skip-editable --ignore-vuln CVE-2026-137940
 
   frontend:
     runs-on: ubuntu-latest

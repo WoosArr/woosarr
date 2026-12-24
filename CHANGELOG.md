@@ -4,6 +4,10 @@ All notable changes. Versions follow [semver](https://semver.org); images are pu
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-23
+
+Feature release: 4K requests through Seerr for the roles you choose, compact role fields in Settings instead of checkbox grids, and a fix for creating Discord roles (it could hang for 30 seconds and the role didn't appear). The database updates itself on the first start. Update by pulling `latest` (or `1.3.0`).
+
 ### Fixed
 - Creating a Discord role could wait 30 seconds and fail with "database busy", leaving the role in Discord but not in WooSarr's role list. It happened whenever the page had been open for over a minute: the request saved the admin's "last seen" time and kept the database locked against its own next write. That time is now saved straight away. The same could hit other pages that save through a second connection.
 - A role whose Discord event was missed now shows up anyway: WooSarr compares its role list with Discord's every 15 minutes and after creating a role, and fixes what differs (it used to wait for the bot's next full reconnect).
